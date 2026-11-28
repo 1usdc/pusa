@@ -1,0 +1,781 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pusa — 把 Agent 放进你的桌面</title>
+<meta name="description" content="Pusa 是一套 Agent 控制台：同一套界面里对话、管理技能、打开本机工作区，桌面与 Web 双形态。从 GitHub 自动获取最新版本下载。">
+<meta property="og:title" content="Pusa — 把 Agent 放进你的桌面">
+<meta property="og:description" content="Agent 控制台，桌面 + Web 双形态。Rust / Dioxus 构建。">
+<meta name="theme-color" content="#07080a">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0d11'/%3E%3Cpath d='M9 22V10h5.5a4.5 4.5 0 0 1 0 9H12' stroke='%2363e6be' stroke-width='2.6' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='23' cy='21' r='2' fill='%2363e6be'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@300;400;500;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root{
+  --bg:#07080a;
+  --panel:#0d0f13;
+  --panel-2:#101319;
+  --line:rgba(255,255,255,.085);
+  --line-strong:rgba(255,255,255,.16);
+  --text:#eef1f4;
+  --dim:#9aa3ad;
+  --dim-2:#6b7480;
+  --acc:#63e6be;
+  --acc-2:#3ecfa1;
+  --acc-soft:rgba(99,230,190,.12);
+  --warm:#ffc98b;
+  --radius:16px;
+  --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+  --sans:'Inter','Noto Sans SC',-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;background:var(--bg);color:var(--text);
+  font-family:var(--sans);font-weight:400;line-height:1.65;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+  overflow-x:hidden;
+}
+body::before{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:
+    radial-gradient(900px 520px at 78% -8%, rgba(99,230,190,.10), transparent 62%),
+    radial-gradient(760px 500px at 8% 4%, rgba(96,140,255,.06), transparent 60%),
+    radial-gradient(1200px 700px at 50% 108%, rgba(99,230,190,.05), transparent 60%);
+}
+a{color:inherit;text-decoration:none}
+img{max-width:100%;display:block}
+.wrap{width:min(1180px,calc(100% - 48px));margin:0 auto;position:relative;z-index:1}
+.mono{font-family:var(--mono)}
+
+/* ---------- nav ---------- */
+.nav{
+  position:sticky;top:0;z-index:20;
+  backdrop-filter:blur(16px) saturate(140%);
+  -webkit-backdrop-filter:blur(16px) saturate(140%);
+  background:linear-gradient(to bottom,rgba(7,8,10,.86),rgba(7,8,10,.62));
+  border-bottom:1px solid var(--line);
+}
+.nav-in{display:flex;align-items:center;gap:22px;height:62px}
+.brand{display:flex;align-items:center;gap:9px;font-weight:600;letter-spacing:-.01em;font-size:18px}
+.mark{
+  width:26px;height:26px;border-radius:8px;display:grid;place-items:center;
+  background:linear-gradient(150deg,rgba(99,230,190,.20),rgba(99,230,190,.05));
+  border:1px solid rgba(99,230,190,.30);color:var(--acc);
+  font-family:var(--mono);font-size:13px;font-weight:500;
+  box-shadow:0 0 18px rgba(99,230,190,.14) inset;
+}
+.nav nav{display:flex;gap:26px;margin-left:10px;font-size:14px;color:var(--dim)}
+.nav nav a{position:relative;padding:4px 0;transition:color .2s}
+.nav nav a:hover{color:var(--text)}
+.nav nav a::after{
+  content:"";position:absolute;left:0;right:100%;bottom:-1px;height:1px;
+  background:var(--acc);transition:right .25s ease;
+}
+.nav nav a:hover::after{right:0}
+.nav-right{margin-left:auto;display:flex;align-items:center;gap:12px}
+.ver-pill{
+  font-family:var(--mono);font-size:11.5px;letter-spacing:.02em;
+  padding:5px 9px;border-radius:999px;color:var(--acc);
+  border:1px solid rgba(99,230,190,.28);background:var(--acc-soft);
+  white-space:nowrap;
+}
+.gh-link{display:flex;align-items:center;gap:7px;font-size:13.5px;color:var(--dim);padding:7px 11px;border-radius:9px;transition:.2s;border:1px solid transparent}
+.gh-link:hover{color:var(--text);border-color:var(--line)}
+.gh-link svg{width:16px;height:16px}
+
+/* ---------- buttons ---------- */
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:9px;
+  padding:12px 20px;border-radius:11px;font-size:14px;font-weight:500;
+  border:1px solid var(--line-strong);background:rgba(255,255,255,.04);color:var(--text);
+  transition:transform .18s ease,border-color .2s,background .2s,box-shadow .2s;
+  cursor:pointer;white-space:nowrap;
+}
+.btn:hover{transform:translateY(-1px);border-color:rgba(255,255,255,.30);background:rgba(255,255,255,.07)}
+.btn.primary{
+  background:linear-gradient(180deg,#79f0cb,#4fd8b0);color:#04120d;border-color:rgba(99,230,190,.5);
+  font-weight:600;box-shadow:0 10px 30px -12px rgba(99,230,190,.55);
+}
+.btn.primary:hover{box-shadow:0 14px 38px -12px rgba(99,230,190,.7);background:linear-gradient(180deg,#8af5d3,#57e0b8)}
+.btn.primary[aria-disabled="true"]{opacity:.55;pointer-events:none;box-shadow:none}
+.btn svg{width:16px;height:16px;flex:none}
+.btn.sm{padding:8px 14px;font-size:13px;border-radius:9px}
+
+/* ---------- hero ---------- */
+.hero{padding:clamp(56px,8vw,104px) 0 0;text-align:center}
+.eyebrow{
+  display:inline-flex;align-items:center;gap:9px;font-size:12.5px;color:var(--dim);
+  border:1px solid var(--line);border-radius:999px;padding:6px 14px;background:rgba(255,255,255,.03);
+}
+.eyebrow .dot{width:6px;height:6px;border-radius:50%;background:var(--acc);box-shadow:0 0 10px var(--acc)}
+h1{
+  margin:26px auto 0;max-width:15ch;
+  font-size:clamp(40px,6.4vw,74px);line-height:1.1;font-weight:600;letter-spacing:-.035em;
+}
+h1 .accent{
+  background:linear-gradient(100deg,#c8ffe9 10%,#63e6be 55%,#2fbf96 100%);
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+}
+.lede{margin:22px auto 0;max-width:46ch;color:var(--dim);font-size:clamp(15px,1.6vw,17px);font-weight:300}
+.lede b{color:var(--text);font-weight:500}
+.quote{
+  margin:18px auto 0;font-family:var(--mono);font-size:12.5px;color:var(--dim-2);
+  letter-spacing:.01em;
+}
+.hero-cta{display:flex;justify-content:center;gap:12px;margin-top:30px;flex-wrap:wrap}
+.factbar{
+  display:flex;justify-content:center;gap:clamp(14px,3vw,38px);flex-wrap:wrap;
+  margin-top:26px;font-size:12.5px;color:var(--dim-2);font-family:var(--mono);
+}
+.factbar span{display:inline-flex;align-items:center;gap:7px}
+.factbar i{width:4px;height:4px;border-radius:50%;background:var(--dim-2);display:inline-block}
+
+.shot{
+  position:relative;margin:clamp(40px,6vw,64px) auto 0;max-width:1060px;
+  border-radius:20px;padding:10px;
+  background:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,.02));
+  border:1px solid var(--line-strong);
+  box-shadow:0 50px 120px -50px rgba(0,0,0,.9),0 0 0 1px rgba(0,0,0,.6);
+}
+.shot::before{
+  content:"";position:absolute;inset:-1px;border-radius:20px;pointer-events:none;
+  background:radial-gradient(600px 260px at 50% -10%,rgba(99,230,190,.16),transparent 70%);
+}
+.shot-bar{
+  display:flex;align-items:center;gap:7px;padding:5px 8px 11px;
+}
+.shot-bar b{width:9px;height:9px;border-radius:50%;background:rgba(255,255,255,.14)}
+.shot-bar b:nth-child(1){background:#ff6b6b88}
+.shot-bar b:nth-child(2){background:#ffd16688}
+.shot-bar b:nth-child(3){background:#63e6be88}
+.shot-bar span{margin-left:10px;font-family:var(--mono);font-size:11px;color:var(--dim-2);letter-spacing:.04em}
+.shot img{border-radius:12px;width:100%;border:1px solid rgba(0,0,0,.5)}
+
+/* ---------- section shell ---------- */
+section{padding:clamp(70px,9vw,120px) 0 0}
+.sec-head{max-width:640px}
+.sec-kicker{font-family:var(--mono);font-size:11.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--acc);opacity:.85}
+h2{margin:12px 0 0;font-size:clamp(26px,3.4vw,40px);line-height:1.2;letter-spacing:-.025em;font-weight:600}
+.sec-head p{margin:14px 0 0;color:var(--dim);font-size:15px;font-weight:300;max-width:52ch}
+
+/* ---------- features ---------- */
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:42px}
+.card{
+  position:relative;padding:24px 22px 26px;border-radius:var(--radius);
+  background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.012));
+  border:1px solid var(--line);
+  transition:transform .25s ease,border-color .25s,background .25s;
+  overflow:hidden;
+}
+.card:hover{transform:translateY(-3px);border-color:rgba(99,230,190,.32);background:linear-gradient(180deg,rgba(99,230,190,.06),rgba(255,255,255,.015))}
+.card .ico{
+  width:38px;height:38px;border-radius:10px;display:grid;place-items:center;
+  background:rgba(99,230,190,.10);border:1px solid rgba(99,230,190,.20);color:var(--acc);margin-bottom:16px;
+}
+.card .ico svg{width:18px;height:18px}
+.card h3{margin:0 0 8px;font-size:15.5px;font-weight:600;letter-spacing:.01em}
+.card p{margin:0;color:var(--dim);font-size:13.5px;font-weight:300;line-height:1.7}
+.card .tag{position:absolute;top:18px;right:18px;font-family:var(--mono);font-size:10.5px;color:var(--dim-2);letter-spacing:.06em}
+
+/* ---------- screens ---------- */
+.screens{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:42px}
+.scr{border-radius:var(--radius);border:1px solid var(--line);overflow:hidden;background:var(--panel)}
+.scr img{width:100%}
+.scr div{padding:14px 18px 16px;font-size:13px;color:var(--dim)}
+.scr div b{display:block;color:var(--text);font-weight:500;margin-bottom:3px;font-size:13.5px}
+
+/* ---------- download ---------- */
+.dl-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:40px}
+.dl{
+  position:relative;display:flex;flex-direction:column;
+  padding:26px 24px;border-radius:var(--radius);
+  background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.012));
+  border:1px solid var(--line);transition:.25s;
+}
+.dl[data-rec="1"]{border-color:rgba(99,230,190,.40);background:linear-gradient(180deg,rgba(99,230,190,.085),rgba(99,230,190,.015));box-shadow:0 24px 60px -40px rgba(99,230,190,.55)}
+.dl-top{display:flex;align-items:center;gap:10px;margin-bottom:4px}
+.dl-top svg{width:20px;height:20px;color:var(--text);opacity:.9}
+.dl h3{margin:0;font-size:16px;font-weight:600}
+.rec{
+  margin-left:auto;font-family:var(--mono);font-size:10px;letter-spacing:.08em;
+  padding:3px 7px;border-radius:6px;background:rgba(99,230,190,.16);color:var(--acc);border:1px solid rgba(99,230,190,.28);
+}
+.dl .meta{font-family:var(--mono);font-size:11.5px;color:var(--dim-2);margin:6px 0 18px;min-height:18px}
+.dl .meta em{font-style:normal;color:var(--warm)}
+.dl .btn{margin-top:auto;width:100%}
+.dl .note{margin:10px 0 0;font-size:11.5px;color:var(--dim-2);line-height:1.6}
+.dl .note a{color:var(--dim);border-bottom:1px solid var(--line-strong)}
+.dl-foot{
+  display:flex;gap:18px;align-items:center;justify-content:space-between;flex-wrap:wrap;
+  margin-top:22px;padding:16px 20px;border-radius:12px;border:1px dashed var(--line-strong);
+  font-size:13px;color:var(--dim);
+}
+.dl-foot .l{display:flex;align-items:center;gap:9px}
+.dl-foot .l svg{width:15px;height:15px;color:var(--acc);flex:none}
+
+/* ---------- versions ---------- */
+.ver-table{margin-top:34px;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:rgba(255,255,255,.02)}
+.vrow{display:grid;grid-template-columns:1.2fr .9fr 1.6fr auto;gap:14px;align-items:center;padding:15px 20px;border-bottom:1px solid var(--line);font-size:13px}
+.vrow:last-child{border-bottom:0}
+.vrow.head{font-family:var(--mono);font-size:11px;letter-spacing:.10em;text-transform:uppercase;color:var(--dim-2);background:rgba(255,255,255,.02);padding:11px 20px}
+.vrow .tag{font-family:var(--mono);color:var(--text);font-size:12.5px;display:flex;align-items:center;gap:9px}
+.vrow .tag .latest{font-size:9.5px;letter-spacing:.06em;color:var(--acc);border:1px solid rgba(99,230,190,.3);background:rgba(99,230,190,.1);padding:1px 6px;border-radius:5px;font-family:var(--mono)}
+.vrow .date,.vrow .assets{color:var(--dim);font-family:var(--mono);font-size:11.5px}
+.vrow .go{display:inline-flex;align-items:center;gap:5px;color:var(--dim);font-size:12.5px;padding:5px 9px;border-radius:7px;border:1px solid transparent;transition:.2s;white-space:nowrap}
+.vrow .go:hover{color:var(--text);border-color:var(--line-strong);background:rgba(255,255,255,.04)}
+.vrow .go svg{width:12px;height:12px}
+.ver-actions{display:flex;gap:10px;margin-top:20px;flex-wrap:wrap;align-items:center}
+.ver-hint{font-size:12px;color:var(--dim-2)}
+
+/* ---------- stack strip ---------- */
+.stack{
+  margin-top:clamp(70px,9vw,120px);
+  border-top:1px solid var(--line);border-bottom:1px solid var(--line);
+  background:linear-gradient(90deg,rgba(99,230,190,.05),transparent 55%);
+}
+.stack-in{display:flex;align-items:center;justify-content:space-between;gap:34px;padding:30px 0;flex-wrap:wrap}
+.stack h3{margin:0;font-size:15px;font-weight:600;letter-spacing:.01em}
+.stack p{margin:8px 0 0;color:var(--dim);font-size:13px;font-weight:300;max-width:56ch}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{font-family:var(--mono);font-size:11.5px;padding:6px 11px;border-radius:8px;border:1px solid var(--line);color:var(--dim);background:rgba(255,255,255,.02)}
+
+/* ---------- footer ---------- */
+footer{padding:48px 0 56px;color:var(--dim-2);font-size:12.5px}
+.foot{display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap;align-items:center}
+.foot .fbrand{display:flex;align-items:center;gap:9px;color:var(--dim)}
+.foot nav{display:flex;gap:20px;flex-wrap:wrap}
+.foot nav a{transition:color .2s}
+.foot nav a:hover{color:var(--text)}
+.disclaimer{margin-top:36px;padding-top:20px;border-top:1px solid var(--line);color:var(--dim-2);font-size:11.5px;line-height:1.8}
+
+/* ---------- reveal ---------- */
+[data-reveal]{opacity:0;transform:translateY(16px);transition:opacity .7s cubic-bezier(.2,.7,.2,1),transform .7s cubic-bezier(.2,.7,.2,1)}
+[data-reveal].in{opacity:1;transform:none}
+
+/* ---------- responsive ---------- */
+@media (max-width:980px){
+  .cards,.dl-grid{grid-template-columns:1fr 1fr}
+  .vrow{grid-template-columns:1fr auto;row-gap:6px}
+  .vrow.head{display:none}
+  .vrow .assets{grid-column:1/2}
+}
+@media (max-width:760px){
+  .nav nav{display:none}
+  .nav-in{height:58px;gap:12px}
+  .gh-link span{display:none}
+  .brand .ver-pill{display:none}
+  .nav-right{gap:8px;min-width:0}
+  .nav-right .btn.sm{padding:7px 12px;font-size:12px}
+  .cards,.dl-grid,.screens{grid-template-columns:1fr}
+  h1{max-width:13ch}
+  .hero-cta{flex-direction:column;align-items:stretch;gap:10px}
+  .hero-cta .btn{width:100%}
+  .factbar{gap:12px 18px;font-size:11.5px}
+  .shot{padding:7px;max-width:100%}
+  .stack-in{padding:24px 0}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *{animation:none!important;transition:none!important}
+  [data-reveal]{opacity:1;transform:none}
+}
+</style>
+</head>
+<body>
+
+<!-- ===== 导航 ===== -->
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="#top">
+      <span class="mark">P</span>
+      <span>Pusa</span>
+      <span class="ver-pill" id="navVer" title="最新版本">v—</span>
+    </a>
+    <nav>
+      <a href="#features">能力</a>
+      <a href="#screens">界面</a>
+      <a href="#download">下载</a>
+      <a href="#versions">版本</a>
+    </nav>
+    <div class="nav-right">
+      <a class="gh-link" href="https://github.com/1usdc/pusa" target="_blank" rel="noopener">
+        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.11.07 1.53.36.48.28 1.1 1.16 1.1 1.16.69.28 1.45.1 1.8-.05.06-.44.26-.75.47-.92-1.7-.19-3.48-.85-3.48-3.77 0-.84.3-1.53.79-2.07-.08-.2-.34-.98.07-2.04 0 0 .64-.2 2.09.79.61-.17 1.26-.25 1.91-.25.65 0 1.3.09 1.91.25 1.45-.99 2.09-.79 2.09-.79.41 1.06.15 1.84.07 2.04.49.54.79 1.23.79 2.07 0 2.93-1.79 3.58-3.49 3.77.27.24.51.7.51 1.41 0 1.02-.01 1.84-.01 2.09 0 .21.15.46.55.38C13.71 14.53 16 11.54 16 8c0-4.42-3.58-8-8-8z"/></svg>
+        <span>GitHub</span>
+      </a>
+      <a class="btn sm primary" href="https://github.com/1usdc/pusa/releases/latest" target="_blank" rel="noopener" id="navCta">下载</a>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+
+<!-- ===== Hero ===== -->
+<section class="hero" style="padding-top:clamp(48px,7vw,88px)">
+  <div class="wrap">
+    <div class="eyebrow"><span class="dot"></span>Agent 控制台 · 桌面端 + Web 双形态</div>
+    <h1>把 Agent<br><span class="accent">放进你的桌面</span></h1>
+    <p class="lede">
+      在同一套界面里对话、管理技能、打开本机工作区。
+      <b>Pusa</b> 将模型、工具与你的项目连在一起，桌面端还带来终端、插件市场与内置浏览器。
+    </p>
+    <p class="quote">“The entire simulated world is but illusion to an AI agent.”</p>
+
+    <div class="hero-cta">
+      <a class="btn primary" id="heroDl" href="https://github.com/1usdc/pusa/releases/latest" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/></svg>
+        <span>下载最新版本</span>
+      </a>
+      <a class="btn" href="https://github.com/1usdc/pusa" target="_blank" rel="noopener">
+        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" style="width:15px;height:15px"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.11.07 1.53.36.48.28 1.1 1.16 1.1 1.16.69.28 1.45.1 1.8-.05.06-.44.26-.75.47-.92-1.7-.19-3.48-.85-3.48-3.77 0-.84.3-1.53.79-2.07-.08-.2-.34-.98.07-2.04 0 0 .64-.2 2.09.79.61-.17 1.26-.25 1.91-.25.65 0 1.3.09 1.91.25 1.45-.99 2.09-.79 2.09-.79.41 1.06.15 1.84.07 2.04.49.54.79 1.23.79 2.07 0 2.93-1.79 3.58-3.49 3.77.27.24.51.7.51 1.41 0 1.02-.01 1.84-.01 2.09 0 .21.15.46.55.38C13.71 14.53 16 11.54 16 8c0-4.42-3.58-8-8-8z"/></svg>
+        查看源码
+      </a>
+    </div>
+
+    <div class="factbar">
+      <span>macOS · Apple Silicon</span><i></i>
+      <span>Windows · x64</span><i></i>
+      <span>应用内自动更新</span><i></i>
+      <span>Rust / Dioxus</span>
+    </div>
+
+    <div class="shot" data-reveal>
+      <div class="shot-bar"><b></b><b></b><b></b><span>pusa.app — 欢迎页</span></div>
+      <img src="assets/welcome.jpg" width="1024" height="601" alt="Pusa 欢迎页：工作区、快捷操作与 AI 聊天" loading="eager">
+    </div>
+  </div>
+</section>
+
+<!-- ===== 能力 ===== -->
+<section id="features">
+  <div class="wrap">
+    <div class="sec-head" data-reveal>
+      <div class="sec-kicker">Capabilities</div>
+      <h2>一个控制台，接管整条工作流</h2>
+      <p>从对话到改代码，从技能到终端，不必在多个工具之间来回切换。桌面端做重活，Web 端随时接着聊。</p>
+    </div>
+
+    <div class="cards">
+      <article class="card" data-reveal>
+        <span class="tag">01</span>
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M21 12a8 8 0 0 1-8 8H7l-4 3V12a8 8 0 0 1 8-8h6a4 4 0 0 1 4 4Z"/><path d="M8 11h.01M12 11h.01M16 11h.01"/></svg></div>
+        <h3>对话与 Agent 循环</h3>
+        <p>配置模型与密钥，让 Agent 真正调用工具做事：读文件、改代码、跑命令，而不是只会聊天。</p>
+      </article>
+
+      <article class="card" data-reveal>
+        <span class="tag">02</span>
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4v5"/></svg></div>
+        <h3>本机工作区</h3>
+        <p>打开本地项目，浏览与编辑文件，改动直接落在你的目录里；每轮动手前留一份快照，随时回撤。</p>
+      </article>
+
+      <article class="card" data-reveal>
+        <span class="tag">03</span>
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 10 3 2-3 2M13 14h4"/></svg></div>
+        <h3>集成终端</h3>
+        <p>真 PTY + xterm.js，多会话并行。双击报错就能让 Agent 读取终端输出并定位问题。</p>
+      </article>
+
+      <article class="card" data-reveal>
+        <span class="tag">04</span>
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="m12 3 2.4 5 5.6.7-4 4 1 5.6L12 15.8 7 18.3l1-5.6-4-4 5.6-.7z"/></svg></div>
+        <h3>技能库</h3>
+        <p>浏览、安装并装备 Agent 技能；命中的技能会先读 SKILL.md 再执行，能力可扩展、可复用。</p>
+      </article>
+
+      <article class="card" data-reveal>
+        <span class="tag">05</span>
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="4" width="7" height="7" rx="1.6"/><rect x="14" y="4" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="6" rx="1.6"/><rect x="14" y="14" width="7" height="6" rx="1.6"/></svg></div>
+        <h3>插件市场</h3>
+        <p>从 Open VSX 搜索并安装扩展，落到工作区 <span class="mono">extensions/</span>，语言能力按项目就近启用。</p>
+      </article>
+
+      <article class="card" data-reveal>
+        <span class="tag">06</span>
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18Z"/></svg></div>
+        <h3>内置浏览器</h3>
+        <p>在应用内打开网页，查文档、看预览、登录后台，不必在窗口之间跳来跳去。</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 界面 ===== -->
+<section id="screens">
+  <div class="wrap">
+    <div class="sec-head" data-reveal>
+      <div class="sec-kicker">Interface</div>
+      <h2>界面就是工作区</h2>
+      <p>左侧是会话与技能，右侧是可以直接动手的项目。角色设定、模型配置，都收在同一套壳里。</p>
+    </div>
+
+    <div class="screens">
+      <figure class="scr" data-reveal style="margin:0">
+        <img src="assets/welcome.jpg" width="1024" height="601" alt="欢迎页：工作区入口与对话" loading="lazy">
+        <div><b>欢迎页</b>打开项目、创建应用与插件，右侧直接和 Agent 对话。</div>
+      </figure>
+      <figure class="scr" data-reveal style="margin:0">
+        <img src="assets/role-settings.jpg" width="1024" height="600" alt="角色设定页：人格提示词管理" loading="lazy">
+        <div><b>角色设定</b>管理自定义人格，改完提示词就在同一界面里试用。</div>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 下载 ===== -->
+<section id="download">
+  <div class="wrap">
+    <div class="sec-head" data-reveal>
+      <div class="sec-kicker">Download</div>
+      <h2>下载最新版本</h2>
+      <p>安装包从 GitHub Releases 实时读取，点击即取当前最新。需要历史版本？跳转到 Tags 页自行选择。</p>
+    </div>
+
+    <div class="dl-grid" id="dlGrid">
+      <!-- 由脚本按平台渲染 -->
+      <div class="dl"><div class="dl-top"><h3>macOS</h3></div><p class="meta">读取版本…</p><a class="btn primary" href="https://github.com/1usdc/pusa/releases/latest" aria-disabled="true">读取中</a></div>
+      <div class="dl"><div class="dl-top"><h3>Windows</h3></div><p class="meta">读取版本…</p><a class="btn primary" href="https://github.com/1usdc/pusa/releases/latest" aria-disabled="true">读取中</a></div>
+      <div class="dl"><div class="dl-top"><h3>Linux</h3></div><p class="meta">读取版本…</p><a class="btn primary" href="https://github.com/1usdc/pusa/releases/latest" aria-disabled="true">读取中</a></div>
+    </div>
+
+    <div class="dl-foot">
+      <div class="l">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v10"/><path d="m7 9 5 5 5-5"/><path d="M4 20h16"/></svg>
+        <span>安装后在状态栏即可检查并升级，无需重复下载安装包。</span>
+      </div>
+      <a class="btn sm" href="https://github.com/1usdc/pusa/tags" target="_blank" rel="noopener">
+        往期版本 · GitHub Tags
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" style="width:13px;height:13px"><path d="M7 17 17 7M9 7h8v8"/></svg>
+      </a>
+    </div>
+    <p class="ver-hint" id="srcNote" style="margin-top:12px">版本信息实时来自 GitHub API；不可达时回退到本地快照。</p>
+  </div>
+</section>
+
+<!-- ===== 版本 ===== -->
+<section id="versions">
+  <div class="wrap">
+    <div class="sec-head" data-reveal>
+      <div class="sec-kicker">Releases</div>
+      <h2>版本记录</h2>
+      <p>每次发布都会打上 <span class="mono">desktop-v*</span> 标签。完整清单与资产，请到 GitHub Tags 页查看。</p>
+    </div>
+
+    <div class="ver-table" id="verTable">
+      <div class="vrow head"><span>Tag</span><span>发布日期</span><span>资产</span><span></span></div>
+      <div class="vrow"><span class="tag mono">读取中…</span><span class="date">—</span><span class="assets">—</span><span></span></div>
+    </div>
+
+    <div class="ver-actions">
+      <a class="btn" href="https://github.com/1usdc/pusa/tags" target="_blank" rel="noopener">
+        全部版本 · Tags
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" style="width:13px;height:13px"><path d="M7 17 17 7M9 7h8v8"/></svg>
+      </a>
+      <a class="btn" href="https://github.com/1usdc/pusa/releases" target="_blank" rel="noopener">Releases 列表</a>
+      <a class="btn" href="https://github.com/1usdc/pusa/issues" target="_blank" rel="noopener">反馈问题</a>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 技术栈 ===== -->
+<section class="stack">
+  <div class="wrap stack-in">
+    <div style="max-width:560px">
+      <h3>Rust 内核 · Dioxus 界面 · 同一套代码跑两端</h3>
+      <p>桌面端用原生 PTY 与本地文件系统，Web 端侧重对话与技能。前端组件、协议与 Agent 循环共享一套实现。</p>
+    </div>
+    <div class="chips">
+      <span class="chip">Rust</span>
+      <span class="chip">Dioxus 0.7</span>
+      <span class="chip">portable-pty</span>
+      <span class="chip">xterm.js</span>
+      <span class="chip">Velopack</span>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<!-- ===== 页脚 ===== -->
+<footer>
+  <div class="wrap">
+    <div class="foot">
+      <div class="fbrand"><span class="mark">P</span><span>Pusa · Agent 控制台</span></div>
+      <nav>
+        <a href="https://github.com/1usdc/pusa" target="_blank" rel="noopener">源码</a>
+        <a href="https://github.com/1usdc/pusa/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/1usdc/pusa/tags" target="_blank" rel="noopener">Tags</a>
+        <a href="https://github.com/1usdc/pusa/issues" target="_blank" rel="noopener">Issues</a>
+      </nav>
+    </div>
+    <div class="disclaimer">
+      下载与版本信息来自 GitHub 公开仓库，安装包由维护者发布。<br>
+      © <span id="year">2026</span> Pusa. 页面为静态展示，不收集任何访问数据。
+    </div>
+  </div>
+</footer>
+
+<script>
+(function(){
+  "use strict";
+
+  var REPO = "1usdc/pusa";
+  var API  = "https://api.github.com/repos/" + REPO + "/releases?per_page=10";
+  var TAGS = "https://github.com/" + REPO + "/tags";
+  var REL  = "https://github.com/" + REPO + "/releases";
+  var LATEST = REL + "/latest";
+
+  // 离线快照：GitHub API 不可达（限流 / 网络受限）时用，保证按钮始终可用。
+  var FALLBACK = {
+    releases: [
+      { tag_name:"desktop-v1.1.7", published_at:"2026-11-18T18:42:35Z", html_url:REL + "/tag/desktop-v1.1.7", assets:[
+        { name:"Pusa-1.1.7-macos-arm64.dmg", size:46041060, browser_download_url: REL + "/download/desktop-v1.1.7/Pusa-1.1.7-macos-arm64.dmg" }
+      ]},
+      { tag_name:"desktop-v1.1.4", published_at:"2026-11-16T06:58:56Z", html_url:REL + "/tag/desktop-v1.1.4", assets:[
+        { name:"Pusa-1.1.4-macos-arm64.dmg", size:null, browser_download_url: REL + "/download/desktop-v1.1.4/Pusa-1.1.4-macos-arm64.dmg" }
+      ]},
+      { tag_name:"desktop-v1.1.3", published_at:"2026-11-16T05:46:45Z", html_url:REL + "/tag/desktop-v1.1.3", assets:[
+        { name:"Pusa-1.1.3-macos-arm64.dmg", size:null, browser_download_url: REL + "/download/desktop-v1.1.3/Pusa-1.1.3-macos-arm64.dmg" }
+      ]},
+      { tag_name:"desktop-v1.1.2", published_at:"2026-09-04T09:31:44Z", html_url:REL + "/tag/desktop-v1.1.2", assets:[
+        { name:"Pusa-win-x64-Setup.exe", size:null, browser_download_url: REL + "/download/desktop-v1.1.2/Pusa-win-x64-Setup.exe" },
+        { name:"Pusa-1.1.2-macos-arm64.dmg", size:null, browser_download_url: REL + "/download/desktop-v1.1.2/Pusa-1.1.2-macos-arm64.dmg" }
+      ]}
+    ]
+  };
+
+  var PLATFORMS = {
+    macos:   { key:"macos",   title:"macOS",   sub:"Apple Silicon", icon:"apple",  match:/macos[^/]*\.dmg$/i },
+    windows: { key:"windows", title:"Windows", sub:"x64",           icon:"windows",match:/\.exe$/i },
+    linux:   { key:"linux",   title:"Linux",   sub:"x64",           icon:"linux",  match:/(\.AppImage|\.deb|\.tar\.gz)$/i }
+  };
+
+  function $(s, el){ return (el||document).querySelector(s); }
+  function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+
+  function versionOf(tag){ return String(tag||"").replace(/^desktop-v/i,"").replace(/^v/i,""); }
+  function fmtSize(bytes){
+    if(!bytes || bytes <= 0) return "";
+    var mb = bytes/1048576;
+    return (mb >= 100 ? mb.toFixed(0) : mb.toFixed(1)) + " MB";
+  }
+  function fmtDate(iso){
+    if(!iso) return "—";
+    var d = new Date(iso);
+    if(isNaN(d.getTime())) return "—";
+    // 统一按 UTC 显示，与 GitHub 页面上标注的日期一致
+    return d.getUTCFullYear() + "-" + String(d.getUTCMonth()+1).padStart(2,"0") + "-" + String(d.getUTCDate()).padStart(2,"0");
+  }
+
+  // ---- 平台识别 ----
+  function detectPlatform(){
+    var ua = navigator.userAgent || "";
+    var plat = (navigator.userAgentData && navigator.userAgentData.platform) || "";
+    if(/Windows|Win32|Win64|WOW64/i.test(ua) || /Windows/i.test(plat)) return "windows";
+    if(/Mac OS X|Macintosh/i.test(ua) || /macOS|Mac/i.test(plat)) return "macos";
+    if(/Android|iPhone|iPad|Mobile/i.test(ua)) return "mobile";
+    if(/Linux|X11/i.test(ua) || /Linux/i.test(plat)) return "linux";
+    return "unknown";
+  }
+
+  // ---- 从 release 列表里挑某平台最新的可用资产 ----
+  function pickAsset(releases, platform){
+    var matcher = PLATFORMS[platform];
+    if(!matcher) return null;
+    for(var i=0;i<releases.length;i++){
+      var r = releases[i];
+      if(!r || !r.assets) continue;
+      // 跳过更新包 / 清单文件
+      var candidates = r.assets.filter(function(a){
+        if(!a || !a.browser_download_url) return false;
+        if(/\.(nupkg|json)$/i.test(a.name)) return false;
+        return matcher.match.test(a.name);
+      });
+      if(candidates.length){
+        return { release:r, asset:candidates[0], version:versionOf(r.tag_name) };
+      }
+    }
+    return null;
+  }
+
+  function latestRelease(releases){
+    if(!releases || !releases.length) return null;
+    var sorted = releases.slice().sort(function(a,b){
+      return new Date(b.published_at||0) - new Date(a.published_at||0);
+    });
+    return sorted[0];
+  }
+
+  var ICONS = {
+    apple:'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.4 12.6c0-2.5 2-3.7 2.1-3.8-1.1-1.7-2.9-1.9-3.5-1.9-1.5-.1-2.6.9-3.5.9-.9 0-1.8-.8-3.1-.8-1.6 0-3.1.9-4 2.4-1.7 3-.4 7.4 1.2 9.8.8 1.2 1.7 2.5 3 2.4 1.2 0 1.6-.8 3.1-.8 1.5 0 1.9.8 3.1.8 1.3 0 2.1-1.2 2.9-2.4.7-1 1.1-2 1.1-2.1-.1 0-2.4-1-2.4-3.7zM14 4.9c.6-.8 1.1-1.9 1-3-1 .1-2.1.7-2.8 1.5-.6.7-1.1 1.8-1 2.9 1.1 0 2.2-.6 2.8-1.4z"/></svg>',
+    windows:'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.6 10.3 4.6v6.9H3V5.6zM11.4 4.4 21 3v8.5h-9.6V4.4zM3 12.5h7.3v6.9L3 18.4v-5.9zM11.4 12.5H21V21l-9.6-1.4v-7.1z"/></svg>',
+    linux:'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2c-2 0-3 1.7-3 3.9 0 1.6-.3 2.6-1.2 4-.7 1.1-.5 2.2.1 3.1.4.6.4 1.3.1 1.9-.8 1.5-1.7 3.2-1.6 4.4.1 1.2 1.6 1.7 3 1.7h5.2c1.4 0 2.9-.5 3-1.7.1-1.2-.8-2.9-1.6-4.4-.3-.6-.3-1.3.1-1.9.6-.9.8-2 .1-3.1-.9-1.4-1.2-2.4-1.2-4C15 3.7 14 2 12 2zm-1.4 3c.5 0 .9.5.9 1.1 0 .6-.4 1.1-.9 1.1s-.9-.5-.9-1.1c0-.6.4-1.1.9-1.1zm2.8 0c.5 0 .9.5.9 1.1 0 .6-.4 1.1-.9 1.1s-.9-.5-.9-1.1c0-.6.4-1.1.9-1.1zM12 7.6c1.2 0 2.3 1 2.3 2.1L12 15l-2.3-5.3c0-1.1 1.1-2.1 2.3-2.1z"/></svg>'
+  };
+
+  // ---- 渲染下载区 ----
+  function renderDownloads(releases, opts){
+    var grid = $("#dlGrid");
+    if(!grid) return;
+    var detected = detectPlatform();
+    var latest = latestRelease(releases);
+    var latestVer = latest ? versionOf(latest.tag_name) : "";
+
+    var html = "";
+    ["macos","windows","linux"].forEach(function(key){
+      var p = PLATFORMS[key];
+      var hit = pickAsset(releases, key);
+      var rec = (detected === key);
+      var btnHtml, meta, note = "";
+
+      if(hit){
+        var size = fmtSize(hit.asset.size);
+        var ext = key === "macos" ? ".dmg" : (key === "windows" ? ".exe" : "安装包");
+        meta = "v" + esc(hit.version) + " · " + esc(ext) + (size ? " · " + size : "");
+        var label = key === "macos"
+          ? "下载 .dmg"
+          : (key === "windows" ? "下载 .exe" : "下载安装包");
+        btnHtml = '<a class="btn ' + (rec ? "primary" : "") + '" href="' + esc(hit.asset.browser_download_url) +
+                  '" rel="noopener" data-dl="' + esc(hit.asset.name) + '">' +
+                  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/></svg>' +
+                  label + '</a>';
+        if(latestVer && hit.version !== latestVer){
+          meta += ' <em>· 最新 ' + esc(latestVer) + ' 未发布该平台包</em>';
+          note = "当前平台上最新可用的是 v" + esc(hit.version) + "；最新版本 " + esc(latestVer) + " 仅提供 macOS 包，更多见 <a href=\"" + TAGS + "\" target=\"_blank\" rel=\"noopener\">GitHub Tags</a>。";
+        }
+      } else {
+        meta = key === "linux" ? "暂未提供安装包" : "暂未提供";
+        btnHtml = '<a class="btn" href="' + TAGS + '" target="_blank" rel="noopener">查看 GitHub Tags</a>';
+        if(key === "linux") note = "目前仅发布 macOS 与 Windows 包；需要 Linux 版可以到仓库提 Issue。";
+      }
+
+      var badge = rec ? '<span class="rec">当前设备</span>' : "";
+      html += '<div class="dl" data-rec="' + (rec ? "1" : "0") + '">' +
+                '<div class="dl-top">' + ICONS[p.icon] + '<h3>' + p.title + '</h3>' + badge + '</div>' +
+                '<div class="mono" style="font-size:11.5px;color:var(--dim-2);margin-top:2px">' + p.sub + '</div>' +
+                '<p class="meta">' + meta + '</p>' +
+                btnHtml +
+                (note ? '<p class="note">' + note + '</p>' : '') +
+              '</div>';
+    });
+    grid.innerHTML = html;
+
+    // 顶部按钮同步：按当前设备给直链；该平台没有包时退回 macOS 包，文案跟随实际平台。
+    var heroKey = (detected === "windows" || detected === "macos" || detected === "linux") ? detected : "macos";
+    var heroHit = pickAsset(releases, heroKey);
+    if(!heroHit && heroKey !== "macos"){
+      heroKey = "macos";
+      heroHit = pickAsset(releases, "macos");
+    }
+    var heroDl = $("#heroDl");
+    if(heroDl && heroHit){
+      heroDl.href = heroHit.asset.browser_download_url;
+      heroDl.removeAttribute("target");
+      heroDl.removeAttribute("rel");
+      var heroName = heroKey === "windows" ? "Windows" : (heroKey === "linux" ? "Linux" : "macOS");
+      var txt = $("span", heroDl);
+      if(txt) txt.textContent = "下载 " + heroName + " 版 · v" + heroHit.version;
+    }
+    var navCta = $("#navCta");
+    if(navCta && heroHit){
+      navCta.href = heroHit.asset.browser_download_url;
+      navCta.removeAttribute("target");
+      navCta.textContent = "下载 v" + heroHit.version;
+    }
+
+    // 版本徽标 + 年份
+    var verText = latest ? "v" + latestVer : "v最新";
+    var navVer = $("#navVer");
+    if(navVer) navVer.textContent = verText;
+    var navVerTitle = latest ? ("最新版本 v" + latestVer + " · " + fmtDate(latest.published_at)) : "最新版本";
+    if(navVer) navVer.title = navVerTitle;
+
+    var srcNote = $("#srcNote");
+    if(srcNote){
+      srcNote.innerHTML = opts && opts.fallback
+        ? 'GitHub API 暂时不可达（限流或网络受限），已回退到本地快照：v' + esc(latestVer) + '。按钮仍指向 GitHub Releases。'
+        : '版本与体积实时读取自 GitHub Releases API · 最近更新 ' + fmtDate(latest && latest.published_at);
+    }
+  }
+
+  // ---- 渲染版本表 ----
+  function renderVersions(releases){
+    var table = $("#verTable");
+    if(!table) return;
+    var head = '<div class="vrow head"><span>Tag</span><span>发布日期</span><span>资产</span><span></span></div>';
+    var rows = releases.slice(0, 6).map(function(r, i){
+      var sizes = (r.assets || []).filter(function(a){ return a && !/\.(nupkg|json)$/i.test(a.name||""); });
+      var kinds = [];
+      sizes.forEach(function(a){
+        if(/\.dmg$/i.test(a.name)) kinds.push("macOS");
+        if(/\.exe$/i.test(a.name)) kinds.push("Windows");
+        if(/(\.AppImage|\.deb)$/i.test(a.name)) kinds.push("Linux");
+      });
+      var assets = kinds.length ? kinds.join(" · ") : "更新包";
+      var tag = esc(r.tag_name);
+      var latestBadge = i === 0 ? '<span class="latest">LATEST</span>' : "";
+      return '<div class="vrow">' +
+        '<span class="tag mono">' + tag + latestBadge + '</span>' +
+        '<span class="date">' + fmtDate(r.published_at) + '</span>' +
+        '<span class="assets">' + esc(assets) + '</span>' +
+        '<span><a class="go" href="' + esc(r.html_url || (REL + "/tag/" + r.tag_name)) + '" target="_blank" rel="noopener">查看' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 17 17 7M9 7h8v8"/></svg></a></span>' +
+      '</div>';
+    }).join("");
+    table.innerHTML = head + rows;
+  }
+
+  // ---- 载入 ----
+  function apply(releases, fallback){
+    renderDownloads(releases, { fallback: fallback });
+    renderVersions(releases);
+  }
+
+  var cached = null;
+  try {
+    cached = JSON.parse(localStorage.getItem("pusa.releases.v1") || "null");
+  } catch(e){ cached = null; }
+
+  // 先用缓存立刻渲染，避免白屏；再请求最新数据覆盖。
+  if(cached && cached.releases && cached.releases.length && (Date.now() - (cached.at||0) < 864e5)){
+    apply(cached.releases, false);
+  }
+
+  var timer = setTimeout(function(){ if(!cached) apply(FALLBACK.releases, true); }, 9000);
+
+  fetch(API, { headers: { "Accept": "application/vnd.github+json" } })
+    .then(function(res){
+      if(!res.ok) throw new Error("HTTP " + res.status);
+      return res.json();
+    })
+    .then(function(list){
+      if(!Array.isArray(list) || !list.length) throw new Error("empty");
+      var cleaned = list.filter(function(r){ return r && !r.draft; });
+      clearTimeout(timer);
+      apply(cleaned, false);
+      try { localStorage.setItem("pusa.releases.v1", JSON.stringify({ at: Date.now(), releases: cleaned })); } catch(e){}
+    })
+    .catch(function(){
+      clearTimeout(timer);
+      if(!cached) apply(FALLBACK.releases, true);
+    });
+
+  // ---- 滚动渐显 ----
+  var items = [].slice.call(document.querySelectorAll("[data-reveal]"));
+  if("IntersectionObserver" in window){
+    var io = new IntersectionObserver(function(entries){
+      entries.forEach(function(en){
+        if(en.isIntersecting){ en.target.classList.add("in"); io.unobserve(en.target); }
+      });
+    }, { rootMargin: "0px 0px -8% 0px", threshold: 0.08 });
+    items.forEach(function(el){ io.observe(el); });
+  } else {
+    items.forEach(function(el){ el.classList.add("in"); });
+  }
+
+  var y = $("#year");
+  if(y) y.textContent = String(new Date().getFullYear());
+})();
+</script>
+</body>
+</html>
