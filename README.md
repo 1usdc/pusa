@@ -2,6 +2,8 @@
 
 Pusa 是一套 Agent 控制台，同时提供**桌面端**与 **Web** 两种形态：在同一套界面里对话、管理技能，并在桌面端打开本机工作区。
 
+**官网下载**：https://1usdc.github.io/pusa/
+
 ## 下载安装
 
 前往 [最新版本 Release](https://github.com/1usdc/pusa/releases/latest) 下载安装包：
