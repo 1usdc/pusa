@@ -18,7 +18,8 @@ pub(crate) const MODAL_CARD: &str = "relative w-full max-w-[28rem] h-auto max-h-
 pub(crate) const MODAL_CARD_WIDE: &str = "relative w-full max-w-[32rem] h-auto max-h-full px-6 py-7 rounded-2xl border border-primary-2 bg-primary shadow-[0_16px_40px_var(--shadow-color)] flex flex-col min-h-0 overflow-hidden box-border dark:border-transparent dark:bg-[image:linear-gradient(var(--primary-color),var(--primary-color)),var(--ac-sand-grad-border)] dark:bg-origin-border dark:bg-clip-[padding-box,border-box] dark:shadow-[0_12px_36px_var(--shadow-color),inset_0_1px_0_rgb(255_255_255/0.05)]";
 
 /// 卡片标题行：左标题 + 右侧绝对定位关闭钮，右侧留出 2.4rem 避免标题压到关闭钮。
-pub(crate) const MODAL_HEAD: &str = "flex items-center justify-between gap-3 pr-[2.4rem] mb-4 shrink-0";
+pub(crate) const MODAL_HEAD: &str =
+    "flex items-center justify-between gap-3 pr-[2.4rem] mb-4 shrink-0";
 
 /// 卡片标题。
 pub(crate) const MODAL_TITLE: &str = "m-0 text-[1.25rem] font-extrabold text-secondary-1";
@@ -108,7 +109,8 @@ pub(crate) const CRED_NAME: &str = "text-[0.78rem] font-[750] text-secondary-1";
 pub(crate) const CRED_KEY: &str = "text-[0.72rem] leading-[1.4] overflow-hidden text-ellipsis whitespace-nowrap font-mono text-secondary-1";
 
 /// base url。
-pub(crate) const CRED_BASE: &str = "text-[0.72rem] leading-[1.4] overflow-hidden text-ellipsis whitespace-nowrap text-secondary-3";
+pub(crate) const CRED_BASE: &str =
+    "text-[0.72rem] leading-[1.4] overflow-hidden text-ellipsis whitespace-nowrap text-secondary-3";
 
 /// 右侧操作组（编辑 / 删除 / 开关）。
 pub(crate) const CRED_ACTIONS: &str = "flex flex-row items-center gap-[0.4rem] shrink-0";
@@ -175,7 +177,8 @@ pub(crate) const SKILLS_EMPTY: &str = "px-[0.6rem] py-[1.1rem] text-center text-
 pub(crate) const SKILLS_SECTION_HEADER: &str = "flex items-center justify-between gap-2 pt-[0.15rem] px-[0.35rem] pb-0 text-secondary-3 text-[0.68rem] font-extrabold tracking-[0.06em] uppercase shrink-0";
 
 /// 列表滚动容器。
-pub(crate) const SKILLS_LIST: &str = "flex flex-col gap-[0.1rem] pb-2 flex-1 min-h-0 overflow-y-auto";
+pub(crate) const SKILLS_LIST: &str =
+    "flex flex-col gap-[0.1rem] pb-2 flex-1 min-h-0 overflow-y-auto";
 
 /// 列表行（状态交给 `data-selected`）。
 pub(crate) const SKILLS_ROW: &str = "flex items-start gap-[0.55rem] px-[0.4rem] py-[0.45rem] rounded-[0.4rem] border border-transparent cursor-pointer transition-[background-color,border-color,box-shadow] duration-100 hover:bg-[color-mix(in_srgb,var(--border-color-light)_80%,transparent)] data-[selected=true]:bg-[var(--skills-list-selected-bg)] data-[selected=true]:hover:bg-[var(--skills-list-selected-bg)]";
@@ -239,7 +242,8 @@ pub(crate) const SKILL_DETAIL_EMPTY: &str = "flex flex-col items-center justify-
 pub(crate) const SKILL_DETAIL_EMPTY_H3: &str = "m-0 text-[1.05rem] font-extrabold text-secondary-3";
 
 /// 详情空态说明。
-pub(crate) const SKILL_DETAIL_EMPTY_P: &str = "m-0 max-w-[22rem] text-[0.86rem] leading-[1.6] font-[650]";
+pub(crate) const SKILL_DETAIL_EMPTY_P: &str =
+    "m-0 max-w-[22rem] text-[0.86rem] leading-[1.6] font-[650]";
 
 /// 空态里的大图标（半透明）。
 pub(crate) const SKILL_EMPTY_ICON: &str = "opacity-[0.45] text-[var(--primary-color-5)]";
@@ -265,6 +269,21 @@ pub(crate) const SMART_UI_ACTIONS: &str = "flex flex-wrap gap-2";
 
 /// 单个动作按钮。
 pub(crate) const SMART_UI_ACTION: &str = "h-[2.2rem] px-[0.8rem] rounded-[0.7rem] border border-[var(--ac-chat-toolbar-pill-border)] bg-[var(--ac-chat-toolbar-pill-bg)] text-secondary-1 inline-flex items-center gap-[0.35rem] text-[0.78rem] font-extrabold cursor-pointer shadow-[var(--ac-chat-toolbar-pill-shadow)] transition-[border-color,box-shadow,background-color,transform] duration-150 enabled:hover:border-[color-mix(in_srgb,var(--ac-chat-toolbar-pill-border)_55%,var(--border-color-hover))] enabled:hover:shadow-[0_3px_8px_#0f172a14] enabled:hover:-translate-y-px enabled:active:scale-[0.98] disabled:opacity-55 disabled:cursor-wait disabled:translate-y-0";
+
+/// 常驻服务面板（manifest `can_daemon`）。
+pub(crate) const DAEMON_PANEL: &str = "mt-3 mx-0 mb-[0.35rem] px-[0.95rem] py-[0.8rem] rounded-[1rem] border border-primary-2 bg-primary-1";
+
+/// 常驻服务标题行。
+pub(crate) const DAEMON_HEAD: &str = "flex items-center justify-between gap-3";
+
+/// 常驻服务标题。
+pub(crate) const DAEMON_TITLE: &str = "m-0 text-[0.86rem] font-extrabold text-secondary-1";
+
+/// 常驻服务状态文字。
+pub(crate) const DAEMON_STATUS: &str = "text-[0.74rem] font-[750] text-secondary-3";
+
+/// 常驻服务小按钮。
+pub(crate) const DAEMON_BTN: &str = "h-8 px-[0.7rem] rounded-[0.65rem] border border-primary-2 bg-primary text-secondary-1 inline-flex items-center gap-[0.35rem] text-[0.72rem] font-bold cursor-pointer enabled:hover:bg-primary-3 disabled:opacity-55";
 
 /// 智能 UI 加载文案。
 pub(crate) const SMART_UI_LOADING_TEXT: &str = "m-0 text-[0.85rem] text-secondary-3 font-[650]";
@@ -333,7 +352,8 @@ pub(crate) const SEARCH_FILTER_LABEL: &str = "text-[0.66rem] font-bold text-seco
 pub(crate) const SEARCH_FILTER_INPUT: &str = "w-full box-border h-[1.65rem] px-2 rounded-[0.35rem] border border-border-light bg-[color-mix(in_srgb,var(--primary-color)_88%,var(--primary-color-1))] text-secondary-1 text-[0.74rem] font-semibold outline-none focus:border-[color-mix(in_srgb,var(--brand)_55%,var(--border-color-light))] placeholder:text-secondary-3 placeholder:opacity-80";
 
 /// 结果数量摘要。
-pub(crate) const SEARCH_SUMMARY: &str = "px-[0.45rem] pt-[0.1rem] pb-[0.15rem] text-[0.68rem] font-[650] text-secondary-3 shrink-0";
+pub(crate) const SEARCH_SUMMARY: &str =
+    "px-[0.45rem] pt-[0.1rem] pb-[0.15rem] text-[0.68rem] font-[650] text-secondary-3 shrink-0";
 
 /// 结果滚动区。
 pub(crate) const SEARCH_RESULTS: &str = "flex flex-col gap-[0.08rem] min-h-0 flex-1 pt-[0.05rem] pr-0 pb-[0.4rem] pl-[0.1rem] overflow-y-auto";
@@ -345,10 +365,12 @@ pub(crate) const SEARCH_FILE: &str = "flex flex-col min-w-0";
 pub(crate) const SEARCH_FILE_HEAD: &str = "flex items-center gap-[0.2rem] w-full min-h-[1.45rem] px-[0.35rem] py-[0.1rem] border-0 rounded-[0.3rem] bg-transparent text-secondary-1 cursor-pointer text-left box-border hover:bg-[color-mix(in_srgb,var(--primary-color-2)_58%,transparent)]";
 
 /// 文件名。
-pub(crate) const SEARCH_FILE_NAME: &str = "min-w-0 flex-1 text-[0.76rem] font-bold leading-[1.2] truncate";
+pub(crate) const SEARCH_FILE_NAME: &str =
+    "min-w-0 flex-1 text-[0.76rem] font-bold leading-[1.2] truncate";
 
 /// 命中数量。
-pub(crate) const SEARCH_FILE_COUNT: &str = "shrink-0 text-[0.64rem] font-bold text-secondary-3 min-w-[1.1rem] text-right";
+pub(crate) const SEARCH_FILE_COUNT: &str =
+    "shrink-0 text-[0.64rem] font-bold text-secondary-3 min-w-[1.1rem] text-right";
 
 /// 单条命中（缩进显示）。
 pub(crate) const SEARCH_HIT: &str = "flex items-start gap-[0.35rem] w-full pl-[1.35rem] pr-[0.4rem] py-[0.12rem] border-0 rounded-[0.3rem] bg-transparent text-secondary-1 cursor-pointer text-left box-border hover:bg-[color-mix(in_srgb,var(--primary-color-2)_58%,transparent)]";
@@ -417,7 +439,8 @@ pub(crate) const FILES_ROW: &str = "group flex items-center gap-[0.2rem] w-full 
 pub(crate) const FILES_ROW_RENAMING: &str = "flex items-center gap-[0.25rem] w-full min-h-[1.45rem] border-0 rounded-[0.3rem] bg-transparent text-secondary-1 cursor-pointer text-left box-border pt-[0.15rem] pb-[0.15rem] pr-[0.4rem]";
 
 /// 行内展开箭头位。
-pub(crate) const FILES_ROW_CHEVRON: &str = "w-3 h-3 inline-flex items-center justify-center shrink-0 text-secondary-3";
+pub(crate) const FILES_ROW_CHEVRON: &str =
+    "w-3 h-3 inline-flex items-center justify-center shrink-0 text-secondary-3";
 
 /// 行内文件/文件夹图标位。
 pub(crate) const FILES_ROW_ICON: &str = "inline-flex shrink-0 text-secondary-3";
@@ -441,8 +464,7 @@ pub(crate) const FILES_UNAVAILABLE: &str =
     "px-[0.55rem] py-[0.85rem] text-center text-secondary-3 text-[0.78rem] font-[650] leading-[1.45]";
 
 /// 同上，第二行小字。
-pub(crate) const FILES_UNAVAILABLE_HINT: &str =
-    "mt-[0.35rem] text-[0.72rem] font-[550] opacity-90";
+pub(crate) const FILES_UNAVAILABLE_HINT: &str = "mt-[0.35rem] text-[0.72rem] font-[550] opacity-90";
 
 // ——————————————————————————— 右键菜单（文件树 / 会话历史共用） ———————————————————————————
 
@@ -490,7 +512,8 @@ pub(crate) const PREVIEW_STAGE_MOBILE: &str = "flex-1 min-w-0 min-h-0 flex items
 pub(crate) const PREVIEW_STAGE_IMAGE: &str = "flex-1 min-w-0 min-h-0 flex items-center justify-center overflow-auto p-4 bg-[var(--primary-color-1,#f1f5f9)] dark:bg-[#1c1c20]";
 
 /// 舞台：与自绘背景的查看器对齐（STL / Office）。
-pub(crate) const PREVIEW_STAGE_PAPER: &str = "flex-1 min-w-0 min-h-0 flex bg-[#f8fafc] dark:bg-[#1c1c20]";
+pub(crate) const PREVIEW_STAGE_PAPER: &str =
+    "flex-1 min-w-0 min-h-0 flex bg-[#f8fafc] dark:bg-[#1c1c20]";
 
 /// iframe 本体（撑满舞台）。
 pub(crate) const PREVIEW_FRAME: &str = "flex-1 min-h-0 w-full h-full border-0 bg-white";
@@ -500,8 +523,7 @@ pub(crate) const PREVIEW_FRAME_FILL: &str =
     "flex-none block w-full h-full border-0 bg-white rounded-[inherit]";
 
 /// 机身占位（缩放后的真实尺寸由内联 style 给）。
-pub(crate) const PREVIEW_DEVICE_SLOT: &str =
-    "relative flex-none max-w-full max-h-full";
+pub(crate) const PREVIEW_DEVICE_SLOT: &str = "relative flex-none max-w-full max-h-full";
 
 /// 手机机身：`border-width` 与 `files.rs` 的 `HTML_PREVIEW_PHONE_BEZEL` 保持一致。
 pub(crate) const PREVIEW_DEVICE: &str = "group absolute top-0 left-0 box-content border border-primary-2 rounded-[3rem] bg-white shadow-[0_18px_48px_rgb(15_23_42/0.22)] origin-top-left dark:border-[#2e2e33] dark:shadow-[0_18px_48px_rgb(0_0_0/0.55)]";
@@ -541,39 +563,36 @@ pub(crate) const PREVIEW_HANDLE_SW: &str = "absolute z-[2] w-[10px] h-[10px] bor
 /// 拖拽期间的全屏遮罩（避免 iframe 吃掉鼠标事件）。
 pub(crate) const PREVIEW_RESIZE_MASK: &str = "absolute inset-0 z-[12]";
 
-/// 手机模式顶部的 chip 条容器。
-pub(crate) const PREVIEW_PHONE_BAR: &str = "absolute top-[0.7rem] left-[0.7rem] z-[8] flex items-center gap-[0.35rem] max-w-[calc(100%-4.5rem)] pointer-events-none [&>*]:pointer-events-auto";
+/// 顶部工具条的悬停感应区：平时只有这条窄带，鼠标移到预览顶端才拉出工具条。
+pub(crate) const PREVIEW_TOOL_WRAP: &str = "absolute top-0 left-0 right-0 z-[10] h-[10px]";
+
+/// 顶部工具条：默认收起在预览区之外（`data-open=true` 滑入）。
+pub(crate) const PREVIEW_TOOLBAR: &str = "absolute top-0 left-0 right-0 z-[10] flex items-center justify-between gap-[0.6rem] px-[0.55rem] py-[0.4rem] box-border border-b border-primary-2 bg-[color-mix(in_srgb,var(--primary-color,#f8fafc)_88%,transparent)] backdrop-blur-[10px] shadow-[0_10px_26px_rgb(15_23_42/0.10)] transition-[transform,opacity] duration-200 ease-out -translate-y-[calc(100%+2px)] opacity-0 pointer-events-none data-[open=true]:translate-y-0 data-[open=true]:opacity-100 data-[open=true]:pointer-events-auto dark:border-[#2e2e33] dark:bg-[color-mix(in_srgb,#141416_88%,transparent)] dark:shadow-[0_10px_26px_rgb(0_0_0/0.42)]";
+
+/// 工具条左 / 右分组。
+pub(crate) const PREVIEW_TOOL_GROUP: &str =
+    "flex items-center gap-[0.35rem] min-w-0";
 
 /// 胶囊按钮（机型选择 / 视口切换）；激活态交给 `data-active`。
-pub(crate) const PREVIEW_CHIP: &str = "h-[1.85rem] max-w-full inline-flex items-center gap-[0.3rem] m-0 px-[0.6rem] border border-primary-2 rounded-full bg-[color-mix(in_srgb,var(--primary-color,#f8fafc)_88%,transparent)] text-[var(--text-color,#0f172a)] text-[0.72rem] leading-none whitespace-nowrap cursor-pointer shadow-[0_4px_12px_rgb(15_23_42/0.08)] hover:bg-primary data-[active=true]:border-[color-mix(in_srgb,var(--brand,#2563eb)_40%,transparent)] data-[active=true]:text-brand data-[active=true]:hover:bg-primary disabled:opacity-42 disabled:cursor-default disabled:shadow-none dark:border-[#2e2e33] dark:bg-[color-mix(in_srgb,#1c1c20_90%,transparent)] dark:text-[#e4e4e7] dark:shadow-[0_4px_12px_rgb(0_0_0/0.28)] dark:hover:bg-[#1c1c20] dark:data-[active=true]:text-[var(--brand,#93c5fd)] dark:data-[active=true]:border-[color-mix(in_srgb,var(--brand,#60a5fa)_40%,transparent)] [&_span]:overflow-hidden [&_span]:text-ellipsis";
+pub(crate) const PREVIEW_CHIP: &str = "h-[1.85rem] max-w-full inline-flex items-center gap-[0.3rem] m-0 px-[0.6rem] rounded-full bg-[color-mix(in_srgb,var(--primary-color,#f8fafc)_88%,transparent)] text-[var(--text-color,#0f172a)] text-[0.72rem] leading-none whitespace-nowrap cursor-pointer shadow-[0_4px_12px_rgb(15_23_42/0.08)] hover:bg-primary data-[active=true]:text-brand data-[active=true]:hover:bg-primary disabled:opacity-42 disabled:cursor-default disabled:shadow-none dark:bg-[color-mix(in_srgb,#1c1c20_90%,transparent)] dark:text-[#e4e4e7] dark:shadow-[0_4px_12px_rgb(0_0_0/0.28)] dark:hover:bg-[#1c1c20] dark:data-[active=true]:text-[var(--brand,#93c5fd)] [&_span]:overflow-hidden [&_span]:text-ellipsis";
 
-/// 机型抽屉的遮罩。
-pub(crate) const PREVIEW_DRAWER_MASK: &str = "absolute inset-0 z-[6] m-0 p-0 border-0 bg-[rgb(15_23_42/0.16)] cursor-pointer dark:bg-[rgb(0_0_0/0.35)]";
+/// 型号下拉面板：挂在工具栏按钮下方，向下展开、右对齐。
+pub(crate) const PREVIEW_MODEL_MENU: &str = "absolute top-[calc(100%_+_0.4rem)] right-0 z-[11] w-[13rem] flex flex-col gap-[0.15rem] p-[0.35rem] box-border border border-primary-2 rounded-[0.6rem] bg-primary shadow-[0_18px_44px_rgb(15_23_42/0.18)] dark:border-[#2e2e33] dark:bg-[#1c1c20] dark:shadow-[0_18px_44px_rgb(0_0_0/0.5)]";
 
-/// 机型抽屉（`data-open` 控制滑入）。
-pub(crate) const PREVIEW_DRAWER: &str = "absolute top-0 bottom-0 left-0 z-[7] w-[15.25rem] flex flex-col gap-[0.2rem] pt-[3.15rem] px-[0.55rem] pb-[0.7rem] box-border border-r border-primary-2 bg-primary shadow-[8px_0_24px_rgb(15_23_42/0.1)] -translate-x-[105%] transition-transform duration-200 ease-out data-[open=true]:translate-x-0 dark:border-r-[#2e2e33] dark:bg-[#1c1c20] dark:shadow-[8px_0_24px_rgb(0_0_0/0.35)]";
+/// 下拉面板的点击空白遮罩（不压暗画面，只负责收起菜单）。
+pub(crate) const PREVIEW_MENU_MASK: &str =
+    "absolute inset-0 z-[9] m-0 p-0 border-0 bg-transparent cursor-default";
 
-/// 抽屉标题。
-pub(crate) const PREVIEW_DRAWER_TITLE: &str = "mx-[0.35rem] mt-0 mb-[0.35rem] text-[0.7rem] font-semibold tracking-[0.04em] text-[var(--text-muted,#64748b)] dark:text-[#a1a1aa]";
-
-/// 抽屉里的机型项（`data-active` 高亮）。
+/// 下拉里的机型项（`data-active` 高亮）。
 pub(crate) const PREVIEW_MODEL: &str = "flex flex-col items-start gap-[0.12rem] w-full m-0 px-2 py-[0.45rem] border-0 rounded-[0.5rem] bg-transparent text-inherit text-left cursor-pointer hover:bg-primary-2 data-[active=true]:bg-[color-mix(in_srgb,var(--brand,#2563eb)_14%,transparent)] data-[active=true]:hover:bg-[color-mix(in_srgb,var(--brand,#2563eb)_14%,transparent)] dark:hover:bg-[#2e2e33] dark:data-[active=true]:bg-[color-mix(in_srgb,var(--brand,#60a5fa)_18%,transparent)] dark:data-[active=true]:hover:bg-[color-mix(in_srgb,var(--brand,#60a5fa)_18%,transparent)]";
 
 /// 机型名。
-pub(crate) const PREVIEW_MODEL_NAME: &str = "text-[0.8rem] text-[var(--text-color,#0f172a)] dark:text-[#f4f4f5]";
+pub(crate) const PREVIEW_MODEL_NAME: &str =
+    "text-[0.8rem] text-[var(--text-color,#0f172a)] dark:text-[#f4f4f5]";
 
 /// 机型尺寸。
-pub(crate) const PREVIEW_MODEL_SIZE: &str = "text-[0.68rem] text-[var(--text-muted,#64748b)] dark:text-[#a1a1aa]";
-
-/// 右上角悬浮球容器。
-pub(crate) const PREVIEW_FAB: &str =
-    "absolute top-[0.7rem] right-[0.7rem] z-[9] flex flex-col items-end gap-[0.35rem]";
-
-/// 悬浮球。
-pub(crate) const PREVIEW_FAB_BALL: &str = "w-9 h-9 inline-flex items-center justify-center m-0 p-0 border border-primary-2 rounded-full bg-[color-mix(in_srgb,var(--primary-color,#f8fafc)_92%,transparent)] text-[var(--text-color,#0f172a)] cursor-pointer shadow-[0_8px_20px_rgb(15_23_42/0.14)] hover:text-brand hover:border-[color-mix(in_srgb,var(--brand,#2563eb)_35%,transparent)] dark:border-[#2e2e33] dark:bg-[color-mix(in_srgb,#1c1c20_92%,transparent)] dark:text-[#e4e4e7] dark:shadow-[0_8px_20px_rgb(0_0_0/0.35)] dark:hover:text-[var(--brand,#93c5fd)] dark:hover:border-[color-mix(in_srgb,var(--brand,#60a5fa)_40%,transparent)]";
-
-/// 次级悬浮球（还原尺寸）：图标用黑色。
-pub(crate) const PREVIEW_FAB_BALL_SECONDARY: &str = "w-9 h-9 inline-flex items-center justify-center m-0 p-0 border border-primary-2 rounded-full bg-[color-mix(in_srgb,var(--primary-color,#f8fafc)_92%,transparent)] text-black cursor-pointer shadow-[0_8px_20px_rgb(15_23_42/0.14)] hover:border-[color-mix(in_srgb,var(--brand,#2563eb)_35%,transparent)] dark:border-[#2e2e33] dark:bg-[color-mix(in_srgb,#1c1c20_92%,transparent)] dark:text-[#e4e4e7] dark:shadow-[0_8px_20px_rgb(0_0_0/0.35)] dark:hover:border-[color-mix(in_srgb,var(--brand,#60a5fa)_40%,transparent)]";
+pub(crate) const PREVIEW_MODEL_SIZE: &str =
+    "text-[0.68rem] text-[var(--text-muted,#64748b)] dark:text-[#a1a1aa]";
 
 /// 图片本体：棋盘格衬透明像素。
 pub(crate) const PREVIEW_IMAGE: &str = "block max-w-full max-h-full w-auto h-auto object-contain shadow-[0_8px_28px_rgb(15_23_42/0.18)] dark:shadow-[0_8px_28px_rgb(0_0_0/0.55)] bg-white bg-[image:linear-gradient(45deg,#c8c8c8_25%,transparent_25%),linear-gradient(-45deg,#c8c8c8_25%,transparent_25%),linear-gradient(45deg,transparent_75%,#c8c8c8_75%),linear-gradient(-45deg,transparent_75%,#c8c8c8_75%)] [background-size:16px_16px] [background-position:0_0,0_8px,8px_-8px,-8px_0]";
@@ -591,7 +610,8 @@ pub(crate) const AUDIO_EL: &str = "hidden";
 pub(crate) const AUDIO_CARD: &str = "box-border w-[min(36rem,100%)] flex flex-col items-center gap-[1.1rem] px-[1.4rem] pt-[1.6rem] pb-[1.35rem] rounded-2xl border border-primary-2 bg-[color-mix(in_srgb,var(--primary-color,#fff)_88%,transparent)] shadow-[0_12px_36px_rgb(15_23_42/0.08)] dark:border-[#2a2a2e] dark:bg-[#1a1a1d] dark:shadow-[0_12px_36px_rgb(0_0_0/0.35)]";
 
 /// 音频标题。
-pub(crate) const AUDIO_TITLE: &str = "max-w-full text-[0.95rem] font-[650] text-[var(--text-primary,#2a2f37)] text-center truncate";
+pub(crate) const AUDIO_TITLE: &str =
+    "max-w-full text-[0.95rem] font-[650] text-[var(--text-primary,#2a2f37)] text-center truncate";
 
 /// 播放按钮。
 pub(crate) const AUDIO_PLAY: &str = "box-border w-[3.6rem] h-[3.6rem] border-0 rounded-full inline-flex items-center justify-center text-white bg-[var(--ac-audio-accent)] cursor-pointer appearance-none shadow-[0_8px_22px_color-mix(in_srgb,var(--ac-audio-accent)_40%,transparent)] hover:brightness-[1.04] active:scale-[0.97]";
@@ -603,10 +623,12 @@ pub(crate) const AUDIO_TRACK: &str = "box-border w-full h-[0.35rem] rounded-full
 pub(crate) const AUDIO_TRACK_FILL: &str = "h-full w-0 rounded-[inherit] bg-[var(--ac-audio-track-fill)] transition-none pointer-events-none will-change-[width]";
 
 /// 时间元信息。
-pub(crate) const AUDIO_META: &str = "w-full flex justify-between text-[0.72rem] tabular-nums text-[var(--text-secondary,#64758b)]";
+pub(crate) const AUDIO_META: &str =
+    "w-full flex justify-between text-[0.72rem] tabular-nums text-[var(--text-secondary,#64758b)]";
 
 /// 加载失败提示。
-pub(crate) const AUDIO_ERROR: &str = "w-full text-[0.78rem] text-[var(--ac-chat-error-icon,#dc2626)] text-center";
+pub(crate) const AUDIO_ERROR: &str =
+    "w-full text-[0.78rem] text-[var(--ac-chat-error-icon,#dc2626)] text-center";
 
 // ——————————————————————————— 聊天栏外壳 ———————————————————————————
 
@@ -617,7 +639,8 @@ pub(crate) const CHAT: &str = "group/exp relative flex flex-col min-w-[280px] ma
 pub(crate) const CHAT_HIDDEN: &str = "flex-[0_0_0]! w-0! min-w-0! max-w-0! opacity-0 overflow-hidden pointer-events-none border-l-0 border-l-transparent";
 
 /// 聊天栏主体（web 隐藏聊天栏后顶栏改挂根节点的浮层由别处常量承担）。
-pub(crate) const CHAT_WORKSPACE: &str = "flex-1 min-h-0 flex flex-row items-stretch group-data-[tbsp=true]/exp:pt-[calc(1.5rem+34px)]";
+pub(crate) const CHAT_WORKSPACE: &str =
+    "flex-1 min-h-0 flex flex-row items-stretch group-data-[tbsp=true]/exp:pt-[calc(1.5rem+34px)]";
 
 /// 聊天栏内容列。
 pub(crate) const CHAT_MAIN: &str = "flex-1 min-w-0 min-h-0 flex flex-col";
@@ -626,7 +649,8 @@ pub(crate) const CHAT_MAIN: &str = "flex-1 min-w-0 min-h-0 flex flex-col";
 pub(crate) const CHAT_RESIZER: &str = "absolute top-0 bottom-0 -left-[5px] w-[10px] cursor-col-resize z-[6] bg-transparent transition-[background] duration-150 ease-out hover:bg-[linear-gradient(90deg,var(--ac-color-4285f42e),var(--ac-color-4285f42e)_60%,transparent)]";
 
 /// 聊天栏头部。
-pub(crate) const CHAT_HEADER: &str = "px-5 py-4 border-b border-primary-2 shrink-0 bg-primary backdrop-blur-[16px]";
+pub(crate) const CHAT_HEADER: &str =
+    "px-5 py-4 border-b border-primary-2 shrink-0 bg-primary backdrop-blur-[16px]";
 
 /// 头部图标。
 pub(crate) const CHAT_HEADER_ICON: &str = "shrink-0";
@@ -638,7 +662,8 @@ pub(crate) const CHAT_BODY: &str = "flex-1 min-h-0 overflow-hidden p-0 flex flex
 pub(crate) const CHAT_THREAD_PANE: &str = "relative flex-1 min-w-0 min-h-0 flex flex-col";
 
 /// 左缘提问导航：竖向居中，无底座，贴近左边框。
-pub(crate) const CHAT_NAV: &str = "absolute left-[5px] top-1/2 -translate-y-1/2 z-[4] flex flex-col items-center gap-[9px]";
+pub(crate) const CHAT_NAV: &str =
+    "absolute left-[5px] top-1/2 -translate-y-1/2 z-[4] flex flex-col items-center gap-[9px]";
 
 /// 导航小圆点（`data-current` 深色）。
 pub(crate) const CHAT_NAV_DOT: &str = "w-[5px] h-[5px] min-w-[5px] min-h-[5px] p-0 border-0 rounded-full bg-secondary-5 cursor-pointer transition-[background] duration-[0.12s] ease-out hover:bg-secondary-3 data-[current=true]:bg-secondary-1";
@@ -647,7 +672,8 @@ pub(crate) const CHAT_NAV_DOT: &str = "w-[5px] h-[5px] min-w-[5px] min-h-[5px] p
 pub(crate) const CHAT_THREAD: &str = "min-w-0 min-h-0 flex-1 overflow-y-auto overflow-x-hidden flex flex-col gap-[2.25rem] box-border py-6 pl-[22px] pr-5 group-data-[exp=true]/exp:pl-[30px] group-data-[exp=true]/exp:pr-5";
 
 /// 线程与输入区之间的零高槽位（回到底部按钮贴在输入区上缘）。
-pub(crate) const CHAT_JUMP_HOST: &str = "group/jh relative z-[6] h-0 overflow-visible pointer-events-none";
+pub(crate) const CHAT_JUMP_HOST: &str =
+    "group/jh relative z-[6] h-0 overflow-visible pointer-events-none";
 
 /// 回到底部按钮。
 pub(crate) const CHAT_JUMP_BOTTOM: &str = "absolute left-1/2 bottom-[0.14rem] -translate-x-1/2 z-[6] w-[1.55rem] h-[1.55rem] min-w-[1.55rem] min-h-[1.55rem] p-0 border rounded-full border-primary-2 inline-flex items-center justify-center text-secondary-3 bg-primary shadow-[0_8px_20px_var(--shadow-color)] cursor-pointer pointer-events-auto transition-[background,color,border-color,box-shadow,transform] duration-150 ease-out group-data-[hidden=true]/jh:opacity-0 group-data-[hidden=true]/jh:invisible group-data-[hidden=true]/jh:pointer-events-none hover:text-secondary-1 hover:bg-primary-1 hover:border-border hover:shadow-[0_12px_24px_var(--shadow-color)] hover:-translate-y-px focus-visible:text-secondary-1 focus-visible:bg-primary-1 focus-visible:border-border focus-visible:shadow-[0_12px_24px_var(--shadow-color)] focus-visible:-translate-y-px focus-visible:outline-2 focus-visible:outline-border-hover focus-visible:outline-offset-2 motion-reduce:hover:translate-y-0 motion-reduce:focus-visible:translate-y-0";
@@ -676,7 +702,8 @@ pub(crate) const CHAT_BUBBLE_USER: &str = "ac-chat-bubble-user text-text-primary
 pub(crate) const CHAT_BUBBLE_USER_EDITING: &str = "relative z-[2] w-[min(620px,calc(100%-20px))] max-w-[min(620px,calc(100%-20px))] pt-[0.55rem] pr-[0.65rem] pb-[0.5rem] pl-[0.65rem]";
 
 /// 用户消息正文（innerHTML 生成，保留 pre-wrap）。
-pub(crate) const CHAT_BUBBLE_USER_TEXT: &str = "inline whitespace-pre-wrap [overflow-wrap:break-word] [word-break:normal]";
+pub(crate) const CHAT_BUBBLE_USER_TEXT: &str =
+    "inline whitespace-pre-wrap [overflow-wrap:break-word] [word-break:normal]";
 
 /// 助手消息纵向栈（悬停浮现操作行）。
 pub(crate) const CHAT_AI_STACK: &str = "group/ai shrink-0 w-fit max-w-[min(720px,calc(100%-20px))] flex flex-col items-start pb-[1.75rem] -mb-[1.75rem] group-data-[exp=true]/exp:w-full group-data-[exp=true]/exp:max-w-[min(1000px,calc(100%-20px))]";
@@ -697,13 +724,29 @@ pub(crate) const CHAT_AI_ACTION_BTN: &str = "w-[1.65rem] min-w-[1.65rem] h-[1.65
 pub(crate) const CHAT_AI_ACTION_ICON: &str = "shrink-0";
 
 /// 操作行文字。
-pub(crate) const CHAT_AI_ACTION_TEXT: &str = "text-[0.76rem] font-semibold leading-none whitespace-nowrap";
+pub(crate) const CHAT_AI_ACTION_TEXT: &str =
+    "text-[0.76rem] font-semibold leading-none whitespace-nowrap";
+
+/// 助手回复下方的用量行：常显总量，悬浮/聚焦展开明细面板。
+pub(crate) const CHAT_AI_META: &str = "group/meta relative inline-flex items-center gap-[0.32rem] h-[1.55rem] max-w-full px-[0.6rem] py-0 border border-primary-2 rounded-full bg-primary-1 text-[0.68rem] font-[650] leading-none text-secondary-3 tabular-nums cursor-default select-none outline-none focus-visible:ring-1 focus-visible:ring-brand/60";
+
+/// 用量明细里的一个数值条。
+pub(crate) const CHAT_AI_META_ROW: &str =
+    "flex items-center justify-between gap-[0.7rem] text-[0.68rem] leading-[1.5]";
+
+/// 用量明细面板（悬浮用量行时出现）。
+pub(crate) const CHAT_AI_META_PANEL: &str = "pointer-events-none absolute bottom-[calc(100%+4px)] left-0 z-30 hidden w-[15rem] rounded-[8px] border border-primary-2 bg-primary p-[9px] shadow-[0_10px_28px_var(--shadow-color)] group-hover/meta:block group-focus-within/meta:block";
+
+/// 明细面板里的小标题（输入 / 输出 / 耗时）。
+pub(crate) const CHAT_AI_META_GROUP: &str =
+    "mt-[6px] first:mt-0 text-[0.66rem] font-semibold text-secondary-2";
 
 // ——————————————————————————— 气泡内编辑 ———————————————————————————
 
 pub(crate) const CHAT_BUBBLE_EDIT: &str = "flex flex-col gap-[0.35rem] min-w-0";
 
-pub(crate) const CHAT_BUBBLE_EDIT_ACTIONS: &str = "flex items-center justify-end gap-[0.35rem] pt-[0.1rem]";
+pub(crate) const CHAT_BUBBLE_EDIT_ACTIONS: &str =
+    "flex items-center justify-end gap-[0.35rem] pt-[0.1rem]";
 
 pub(crate) const CHAT_BUBBLE_EDIT_UPLOAD: &str = "relative inline-flex items-center justify-center w-[1.55rem] h-[1.55rem] shrink-0 text-secondary-2 cursor-pointer transition-[color,transform] duration-150 hover:text-secondary-1 hover:-translate-y-px";
 
@@ -735,7 +778,8 @@ pub(crate) const CHAT_TRACE_CHEVRON: &str = "inline-flex shrink-0 opacity-70";
 
 pub(crate) const CHAT_TRACE_BODY: &str = "mt-[0.25rem] pl-[0.05rem]";
 
-pub(crate) const CHAT_TRACE_ACTIVITY: &str = "mb-[0.2rem] text-text-secondary text-[0.74rem] font-[550] leading-[1.45] opacity-90";
+pub(crate) const CHAT_TRACE_ACTIVITY: &str =
+    "mb-[0.2rem] text-text-secondary text-[0.74rem] font-[550] leading-[1.45] opacity-90";
 
 pub(crate) const CHAT_TRACE_ACTIVITY_LABEL: &str = "";
 
@@ -773,13 +817,17 @@ pub(crate) const CHAT_SUBTASK_HEAD: &str = "flex items-center gap-[0.4rem] w-ful
 
 pub(crate) const CHAT_SUBTASK_BADGE: &str = "shrink-0 px-[0.35rem] py-[0.08rem] rounded-full bg-[color-mix(in_srgb,var(--ac-color-2563eb,#2563eb)_16%,transparent)] text-[var(--ac-color-2563eb,#2563eb)] text-[0.62rem] font-bold tracking-[0.02em]";
 
-pub(crate) const CHAT_SUBTASK_TITLE: &str = "min-w-0 flex-1 text-[0.78rem] font-bold text-secondary-1";
+pub(crate) const CHAT_SUBTASK_TITLE: &str =
+    "min-w-0 flex-1 text-[0.78rem] font-bold text-secondary-1";
 
-pub(crate) const CHAT_SUBTASK_STATUS: &str = "shrink-0 text-[0.66rem] font-semibold text-secondary-3";
+pub(crate) const CHAT_SUBTASK_STATUS: &str =
+    "shrink-0 text-[0.66rem] font-semibold text-secondary-3";
 
-pub(crate) const CHAT_SUBTASK_TEXT: &str = "max-w-full text-[0.7rem] leading-[1.4] text-secondary-3 [word-break:break-word]";
+pub(crate) const CHAT_SUBTASK_TEXT: &str =
+    "max-w-full text-[0.7rem] leading-[1.4] text-secondary-3 [word-break:break-word]";
 
-pub(crate) const CHAT_SUBTASK_SUMMARY: &str = "max-w-full text-[0.7rem] leading-[1.4] text-secondary-2 [word-break:break-word]";
+pub(crate) const CHAT_SUBTASK_SUMMARY: &str =
+    "max-w-full text-[0.7rem] leading-[1.4] text-secondary-2 [word-break:break-word]";
 
 pub(crate) const CHAT_SUBTASK_OPEN: &str = "mt-[0.08rem] px-[0.45rem] py-[0.18rem] border rounded-[0.4rem] border-primary-2 bg-primary text-secondary-1 text-[0.7rem] font-[650] cursor-pointer hover:bg-primary-1";
 
@@ -791,11 +839,60 @@ pub(crate) const CHAT_INPUT_WRAP: &str = "relative z-[5] box-border w-full overf
 /// 输入壳（内容层 + 工具条的圆角容器）。
 pub(crate) const CHAT_INPUT_SHELL: &str = "relative z-[6] box-border w-full min-h-[6.5rem] rounded-[0.75rem] border-0 bg-primary flex items-stretch gap-[0.45rem] pt-[0.35rem] pr-[0.35rem] pb-[0.35rem] pl-[0.55rem] shadow-[0_8px_22px_var(--shadow-color)] pointer-events-auto";
 
+/// 长会话提示条宿主（贴在输入壳上方，左右内边距与输入壳对齐）。
+pub(crate) const CHAT_NEW_TASK_HINT_HOST: &str =
+    "box-border w-full pt-[0.1rem] pr-[0.35rem] pb-[0.3rem] pl-[0.55rem]";
+
+/// 长会话提示条本体（轮数够了才出现，提醒开新任务）。
+pub(crate) const CHAT_NEW_TASK_HINT: &str = "flex flex-wrap items-center gap-x-[0.5rem] gap-y-[0.3rem] box-border rounded-[0.5rem] border border-primary-2 bg-primary-1 px-[0.55rem] py-[0.35rem] text-[0.68rem] font-[650] leading-[1.45] text-secondary-2";
+
+pub(crate) const CHAT_NEW_TASK_HINT_TEXT: &str = "flex-[1_1_auto] min-w-0 m-0";
+/// 自动拆分子任务面板的宿主（贴在输入壳上方，和长会话提示条一样的定位）。
+pub(crate) const CHAT_SUBTASK_PANEL_HOST: &str =
+    "box-border w-full pt-[0.1rem] pr-[0.35rem] pb-[0.3rem] pl-[0.55rem]";
+
+/// 子任务面板本体：输入框上方的悬浮小卡片，最多 5 行，超了内部滚动。
+pub(crate) const CHAT_SUBTASK_PANEL: &str = "flex flex-col gap-[0.16rem] box-border w-full max-h-[9rem] overflow-y-auto rounded-[0.6rem] border border-primary-2 bg-primary-1 px-[0.6rem] py-[0.42rem] text-[0.7rem] leading-[1.45] shadow-[0_6px_18px_var(--shadow-color)]";
+
+/// 面板抬头：标题 + 完成计数。
+pub(crate) const CHAT_SUBTASK_PANEL_HEAD: &str = "flex items-center gap-[0.4rem] pb-[0.08rem] text-[0.62rem] font-[650] tracking-[0.08em] text-secondary-3";
+
+pub(crate) const CHAT_SUBTASK_PANEL_TITLE: &str = "shrink-0";
+
+pub(crate) const CHAT_SUBTASK_PANEL_COUNT: &str = "shrink-0 tabular-nums tracking-normal text-secondary-2";
+
+/// 单条子任务行：序号 + 文字。
+pub(crate) const CHAT_SUBTASK_ROW: &str = "flex items-start gap-[0.42rem] min-w-0";
+
+pub(crate) const CHAT_SUBTASK_ROW_PENDING: &str = "text-secondary-3";
+
+pub(crate) const CHAT_SUBTASK_ROW_RUNNING: &str = "font-[650] text-secondary-1";
+
+/// 已完成：文字中间横线划掉 + 变灰。
+pub(crate) const CHAT_SUBTASK_ROW_DONE: &str = "line-through opacity-75 text-secondary-3";
+
+pub(crate) const CHAT_SUBTASK_ROW_FAILED: &str = "text-secondary-2";
+
+pub(crate) const CHAT_SUBTASK_IDX: &str = "shrink-0 w-[1.05rem] text-[0.62rem] tabular-nums text-secondary-3";
+
+pub(crate) const CHAT_SUBTASK_ITEM_TEXT: &str = "min-w-0 flex-1 [overflow-wrap:anywhere]";
+
+pub(crate) const CHAT_SUBTASK_CHECK: &str = "shrink-0 self-center opacity-70";
+
+
+/// 提示条主操作：直接开一个新任务。
+pub(crate) const CHAT_NEW_TASK_HINT_NEW: &str = "box-border appearance-none shrink-0 border-0 rounded-[0.35rem] bg-[var(--brand)] px-[0.55rem] py-[0.2rem] text-[0.66rem] font-[650] leading-none text-primary cursor-pointer hover:brightness-110 active:scale-[0.98]";
+
+/// 提示条次操作：本会话不再提醒。
+pub(crate) const CHAT_NEW_TASK_HINT_LATER: &str = "box-border appearance-none shrink-0 border-0 rounded-[0.35rem] bg-transparent px-[0.45rem] py-[0.2rem] text-[0.66rem] font-[650] leading-none text-secondary-3 cursor-pointer hover:bg-[var(--ac-item-hover-bg)] hover:text-secondary-1";
+
 /// 输入区右列（CE + 附件行 + 工具条）。
-pub(crate) const CHAT_COMPOSER_STACK: &str = "flex-1 min-w-0 min-h-0 flex flex-col gap-[0.25rem] self-stretch";
+pub(crate) const CHAT_COMPOSER_STACK: &str =
+    "flex-1 min-w-0 min-h-0 flex flex-col gap-[0.25rem] self-stretch";
 
 /// 工具条（模型 / 模式 / 上传）。
-pub(crate) const CHAT_COMPOSER_TOOLBAR: &str = "flex flex-wrap items-center gap-x-[0.65rem] gap-y-[0.45rem] pb-[0.1rem]";
+pub(crate) const CHAT_COMPOSER_TOOLBAR: &str =
+    "flex flex-wrap items-center gap-x-[0.65rem] gap-y-[0.45rem] pb-[0.1rem]";
 
 /// 单 contenteditable（文字与 atomic chip 同行混排）。类名保留供 JS 桥与 `::before` 占位符使用。
 pub(crate) const CHAT_COMPOSER_CE: &str = "ac-chat-composer-ce relative block w-full min-w-0 min-h-[4rem] max-h-[10rem] overflow-x-hidden overflow-y-auto box-border pt-[0.15rem] pr-[0.1rem] pb-0 pl-[0.1rem] outline-none whitespace-pre-wrap [overflow-wrap:anywhere] [word-break:break-word] [caret-color:var(--secondary-color-1)] leading-[1.35] text-[length:var(--ac-chat-body-fs,0.9rem)] text-secondary-1 [font-family:-apple-system,BlinkMacSystemFont,'PingFang_SC','Hiragino_Sans_GB','STHeiti','Heiti_SC','Microsoft_YaHei','Noto_Sans_CJK_SC',system-ui,sans-serif] pointer-events-auto";
@@ -818,7 +915,8 @@ pub(crate) const CHAT_AGENT_MODE_OPT: &str = "group/opt relative box-border flex
 
 pub(crate) const CHAT_AGENT_MODE_OPT_ICON: &str = "inline-flex items-center justify-center w-[1.1rem] h-[1.1rem] shrink-0 text-secondary-2 group-hover/opt:text-secondary-1 group-data-[active=true]/opt:text-secondary-1";
 
-pub(crate) const CHAT_AGENT_MODE_OPT_LABEL: &str = "flex-1 min-w-0 text-[0.78rem] font-[650] tracking-[-0.02em]";
+pub(crate) const CHAT_AGENT_MODE_OPT_LABEL: &str =
+    "flex-1 min-w-0 text-[0.78rem] font-[650] tracking-[-0.02em]";
 
 pub(crate) const CHAT_AGENT_MODE_OPT_CHECK: &str = "absolute right-[0.55rem] top-1/2 -translate-y-1/2 text-[var(--ac-color-312e81)] pointer-events-none";
 
@@ -828,9 +926,11 @@ pub(crate) const CHAT_MODE_WRAP: &str = "group/mw relative shrink-0 z-[4]";
 /// 模式 / 模型触发钮（`data-open` 展开）。
 pub(crate) const CHAT_MODE_TRIGGER: &str = "group/trg box-border appearance-none inline-flex items-center justify-center gap-[0.35rem] min-h-[2rem] pt-[0.28rem] pr-[0.65rem] pb-[0.28rem] pl-[0.75rem] text-[0.7rem] font-[650] leading-[1.2] tracking-[-0.02em] text-secondary-1 hover:text-[var(--border-color-dark)] data-[open=true]:border-[color-mix(in_srgb,var(--ac-chat-toolbar-pill-border)_40%,var(--border-color-hover))] data-[open=true]:bg-[linear-gradient(180deg,#ffffff_0%,#d5deec_100%)] data-[open=true]:text-secondary-1 data-[open=true]:shadow-[0_2px_8px_#0f172a14]";
 
-pub(crate) const CHAT_MODE_TRIGGER_LABEL: &str = "max-w-[8.5rem] overflow-hidden text-ellipsis whitespace-nowrap";
+pub(crate) const CHAT_MODE_TRIGGER_LABEL: &str =
+    "max-w-[8.5rem] overflow-hidden text-ellipsis whitespace-nowrap";
 
-pub(crate) const CHAT_MODE_TRIGGER_CHEVRON: &str = "shrink-0 opacity-72 group-data-[open=true]/trg:opacity-95";
+pub(crate) const CHAT_MODE_TRIGGER_CHEVRON: &str =
+    "shrink-0 opacity-72 group-data-[open=true]/trg:opacity-95";
 
 /// 上拉面板遮罩（透明，仅收点击）。
 pub(crate) const CHAT_MODE_SHEET_BACKDROP: &str = "fixed inset-0 z-[5000] bg-transparent";
@@ -848,7 +948,11 @@ pub(crate) const CHAT_SHEET_GROUP_CHEVRON: &str = "flex-none inline-flex opacity
 
 pub(crate) const CHAT_SHEET_GROUP_TITLE: &str = "flex-[1_1_auto] min-w-0 text-[0.72rem] font-bold tracking-[0.01em] overflow-hidden text-ellipsis whitespace-nowrap";
 
-pub(crate) const CHAT_SHEET_GROUP_COUNT: &str = "flex-none text-[0.62rem] font-[650] [font-variant-numeric:tabular-nums] text-secondary-3";
+pub(crate) const CHAT_SHEET_GROUP_COUNT: &str =
+    "flex-none text-[0.62rem] font-[650] [font-variant-numeric:tabular-nums] text-secondary-3";
+
+/// 分组头里「只检测该供应商」的小图标按钮。
+pub(crate) const CHAT_SHEET_GROUP_PROBE: &str = "flex-none inline-flex items-center justify-center w-[1.25rem] h-[1.25rem] m-0 p-0 border-0 rounded-[0.3rem] bg-transparent text-secondary-3 cursor-pointer transition-[color,background-color] duration-150 not-disabled:hover:text-secondary-1 not-disabled:hover:bg-primary-2 disabled:opacity-60 disabled:cursor-wait";
 
 pub(crate) const CHAT_SHEET_GROUP_BODY: &str = "pt-[0.1rem] pb-[0.15rem] px-0";
 
@@ -860,7 +964,8 @@ pub(crate) const CHAT_SHEET_OPT_MAIN: &str = "relative flex items-stretch w-full
 /// 选项主体（`group/opt` + `data-active`；模型面板的选中态经 `group/mw` 微调）。
 pub(crate) const CHAT_SHEET_OPT: &str = "group/opt relative box-border flex flex-col items-start gap-[0.12rem] w-full m-0 px-[0.65rem] py-[0.55rem] border-0 rounded-[0.5rem] bg-transparent text-left cursor-pointer text-secondary-1 transition-[background] duration-[0.12s] ease-out hover:bg-primary-1 group-hover/row:bg-transparent group-data-[active=true]/row:bg-transparent data-[active=true]:bg-transparent data-[active=true]:shadow-none data-[custom=true]:pr-[2.1rem] group-data-[model=true]/mw:data-[active=true]:pr-[2rem] group-data-[model=true]/mw:group-data-[custom=true]/row:data-[active=true]:pr-[3.5rem]";
 
-pub(crate) const CHAT_SHEET_TITLE_ROW: &str = "inline-flex items-center gap-[0.35rem] min-w-0 max-w-full";
+pub(crate) const CHAT_SHEET_TITLE_ROW: &str =
+    "inline-flex items-center gap-[0.35rem] min-w-0 max-w-full";
 
 /// 选项标题（模型面板下两行截断；选中态加粗）。
 pub(crate) const CHAT_SHEET_TITLE: &str = "block min-w-0 max-w-full text-[0.78rem] font-semibold tracking-[-0.03em] text-secondary-3 group-data-[active=true]/opt:font-extrabold group-data-[active=true]/opt:text-secondary-2 group-data-[model=true]/mw:line-clamp-2 group-data-[model=true]/mw:overflow-hidden group-data-[model=true]/mw:[overflow-wrap:anywhere] group-data-[model=true]/mw:[word-break:break-word] group-data-[model=true]/mw:group-data-[active=true]/opt:font-[650] group-data-[model=true]/mw:group-data-[active=true]/opt:text-secondary-1";
@@ -888,18 +993,22 @@ pub(crate) const CHAT_SHEET_CUSTOM_KEY: &str = "sheet-field box-border min-w-0 f
 
 pub(crate) const CHAT_SHEET_CUSTOM_INPUT: &str = "sheet-field flex-[1_1_6.5rem] min-w-0 box-border h-[1.85rem] m-0 px-[0.55rem] py-0 border rounded-[0.4rem] border-primary-2 bg-primary text-secondary-1 text-[0.72rem] font-semibold outline-none focus:border-[var(--border-color-dark)]";
 
-pub(crate) const CHAT_SHEET_CUSTOM_ACTIONS: &str = "inline-flex items-center justify-end gap-[0.35rem] w-full";
+pub(crate) const CHAT_SHEET_CUSTOM_ACTIONS: &str =
+    "inline-flex items-center justify-end gap-[0.35rem] w-full";
 
-pub(crate) const CHAT_SHEET_CUSTOM_ICON_BTN: &str = "inline-flex items-center justify-center w-[2rem] h-[2rem] m-0 p-0 border rounded-[0.4rem] border-primary-2 bg-primary-1 text-secondary-1 cursor-pointer not-disabled:hover:bg-primary-2 disabled:opacity-72 disabled:cursor-wait data-[busy=true]:opacity-72 data-[busy=true]:cursor-wait";
+pub(crate) const CHAT_SHEET_PILL_BTN: &str = "inline-flex items-center justify-center gap-[0.32rem] h-[2rem] m-0 px-[0.75rem] py-0 border rounded-full border-primary-2 bg-primary-1 text-secondary-1 text-[0.72rem] font-[650] leading-none whitespace-nowrap cursor-pointer not-disabled:hover:bg-primary-2 disabled:opacity-72 disabled:cursor-wait data-[busy=true]:opacity-72 data-[busy=true]:cursor-wait [&_span]:leading-none";
 
-pub(crate) const CHAT_SHEET_SPIN: &str = "animate-[ac-chat-mode-sheet-spin_0.85s_linear_infinite] motion-reduce:animate-none";
+pub(crate) const CHAT_SHEET_SPIN: &str =
+    "animate-[ac-chat-mode-sheet-spin_0.85s_linear_infinite] motion-reduce:animate-none";
 
 /// 隐藏的文件选择框。
-pub(crate) const CHAT_FILE_INPUT: &str = "absolute inset-0 w-full h-full opacity-0 cursor-pointer text-[0px]";
+pub(crate) const CHAT_FILE_INPUT: &str =
+    "absolute inset-0 w-full h-full opacity-0 cursor-pointer text-[0px]";
 
 // ——————————————————————————— 侧栏技能区（P5-3） ———————————————————————————
 
-pub(crate) const SKILLS: &str = "flex flex-col gap-[0.65rem] min-h-0 flex-1 mt-[-0.35rem] mr-[-0.15rem] mb-0 ml-[-0.15rem]";
+pub(crate) const SKILLS: &str =
+    "flex flex-col gap-[0.65rem] min-h-0 flex-1 mt-[-0.35rem] mr-[-0.15rem] mb-0 ml-[-0.15rem]";
 
 pub(crate) const SKILLS_SEARCH_ICON: &str = "shrink-0 text-secondary-3 opacity-75";
 
@@ -920,7 +1029,8 @@ pub(crate) const SKILLS_BODY: &str = "min-w-0 flex-1 flex flex-col gap-[0.12rem]
 
 pub(crate) const SKILLS_TITLE: &str = "text-secondary-1 text-[0.8rem] font-extrabold leading-[1.25] whitespace-nowrap overflow-hidden text-ellipsis";
 
-pub(crate) const SKILLS_DESC: &str = "text-secondary-3 text-[0.7rem] font-semibold leading-[1.35] line-clamp-2 overflow-hidden";
+pub(crate) const SKILLS_DESC: &str =
+    "text-secondary-3 text-[0.7rem] font-semibold leading-[1.35] line-clamp-2 overflow-hidden";
 
 pub(crate) const SKILLS_META: &str = "text-[color-mix(in_srgb,var(--secondary-color-3)_88%,var(--primary-color-5))] text-[0.62rem] font-[650] whitespace-nowrap overflow-hidden text-ellipsis";
 
@@ -937,25 +1047,32 @@ pub(crate) const SKILLS_DETAIL_PANE: &str = "w-full max-w-none m-0 p-0 min-h-ful
 
 pub(crate) const SKILLS_DETAIL_EMPTY: &str = "flex flex-col items-center justify-center text-center gap-[0.65rem] min-h-[16rem] px-[1.25rem] py-[2rem] text-secondary-3";
 
-pub(crate) const SKILLS_DETAIL_EMPTY_H3: &str = "m-0 text-[1.05rem] font-extrabold text-secondary-3";
+pub(crate) const SKILLS_DETAIL_EMPTY_H3: &str =
+    "m-0 text-[1.05rem] font-extrabold text-secondary-3";
 
-pub(crate) const SKILLS_DETAIL_EMPTY_P: &str = "m-0 max-w-[22rem] text-[0.86rem] leading-[1.6] font-[650]";
+pub(crate) const SKILLS_DETAIL_EMPTY_P: &str =
+    "m-0 max-w-[22rem] text-[0.86rem] leading-[1.6] font-[650]";
 
 pub(crate) const SKILLS_DETAIL: &str = "flex flex-col gap-[1rem] px-[1.1rem] pt-[1.1rem] pb-[1.4rem] border-0 rounded-none bg-transparent";
 
 pub(crate) const SKILLS_DETAIL_HEAD: &str = "flex items-start gap-[0.9rem]";
 
-pub(crate) const SKILLS_DETAIL_ICON: &str = "w-[3rem] h-[3rem] rounded-[0.75rem] inline-flex items-center justify-center shrink-0";
+pub(crate) const SKILLS_DETAIL_ICON: &str =
+    "w-[3rem] h-[3rem] rounded-[0.75rem] inline-flex items-center justify-center shrink-0";
 
 pub(crate) const SKILLS_DETAIL_TITLES: &str = "min-w-0 flex flex-col gap-[0.25rem]";
 
-pub(crate) const SKILLS_DETAIL_H2: &str = "m-0 text-secondary-1 text-[1.2rem] font-[850] tracking-[-0.02em] leading-[1.25]";
+pub(crate) const SKILLS_DETAIL_H2: &str =
+    "m-0 text-secondary-1 text-[1.2rem] font-[850] tracking-[-0.02em] leading-[1.25]";
 
-pub(crate) const SKILLS_DETAIL_SLUG: &str = "m-0 text-secondary-3 text-[0.78rem] font-[650] leading-[1.35] [overflow-wrap:anywhere]";
+pub(crate) const SKILLS_DETAIL_SLUG: &str =
+    "m-0 text-secondary-3 text-[0.78rem] font-[650] leading-[1.35] [overflow-wrap:anywhere]";
 
-pub(crate) const SKILLS_DETAIL_DESC: &str = "m-0 text-secondary-3 text-[0.9rem] leading-[1.65] font-[650]";
+pub(crate) const SKILLS_DETAIL_DESC: &str =
+    "m-0 text-secondary-3 text-[0.9rem] leading-[1.65] font-[650]";
 
-pub(crate) const SKILLS_DETAIL_ACTIONS: &str = "flex flex-wrap items-center gap-[0.55rem] pt-[0.35rem]";
+pub(crate) const SKILLS_DETAIL_ACTIONS: &str =
+    "flex flex-wrap items-center gap-[0.55rem] pt-[0.35rem]";
 
 // ——————————————————————————— 会话历史侧栏（P5-3） ———————————————————————————
 
@@ -964,7 +1081,8 @@ pub(crate) const CHAT_HISTORY_PANEL: &str = "group/hp relative w-[calc(2.25rem+1
 
 pub(crate) const CHAT_HISTORY_RESIZER: &str = "absolute top-0 bottom-0 -left-[5px] w-[8px] cursor-col-resize z-[6] bg-transparent transition-[background] duration-150 ease-out hover:bg-[linear-gradient(90deg,var(--ac-color-4285f42e),var(--ac-color-4285f42e)_60%,transparent)]";
 
-pub(crate) const CHAT_HISTORY_ERROR: &str = "mt-[0.65rem] text-[var(--ac-color-991b1b)] text-[0.72rem] leading-[1.45]";
+pub(crate) const CHAT_HISTORY_ERROR: &str =
+    "mt-[0.65rem] text-[var(--ac-color-991b1b)] text-[0.72rem] leading-[1.45]";
 
 /// 历史条目图标（hover / 选中 / 运行中变品牌色）。
 pub(crate) const CHAT_HISTORY_RAIL_ICON: &str = "inline-flex items-center justify-center w-[1.75rem] h-[1.75rem] shrink-0 border-0 rounded-none text-secondary-3 box-border group-hover/item:text-brand group-data-[active=true]/item:text-brand group-data-[running=true]/item:text-brand";
@@ -977,7 +1095,8 @@ pub(crate) const CHAT_HISTORY_CREATE_ICON: &str = "inline-flex items-center just
 /// 历史行（`group/hrow` + `data-editing`）。
 pub(crate) const CHAT_HISTORY_ROW: &str = "group/hrow block min-w-0 overflow-hidden [&+&]:mt-[0.1rem] data-[editing=true]:w-full data-[editing=true]:box-border data-[editing=true]:px-[0.25rem] data-[editing=true]:py-[0.25rem] data-[editing=true]:border-0 data-[editing=true]:rounded-none data-[editing=true]:bg-primary-2 data-[editing=true]:shadow-none";
 
-pub(crate) const CHAT_HISTORY_EDIT_WRAP: &str = "relative w-full min-w-0 box-border overflow-hidden group-data-[rail=true]/hp:hidden!";
+pub(crate) const CHAT_HISTORY_EDIT_WRAP: &str =
+    "relative w-full min-w-0 box-border overflow-hidden group-data-[rail=true]/hp:hidden!";
 
 pub(crate) const CHAT_HISTORY_EDIT_ACTIONS: &str = "absolute top-1/2 right-[0.2rem] z-[1] flex items-center gap-[0.08rem] -translate-y-1/2 pointer-events-auto group-data-[rail=true]/hp:hidden!";
 
@@ -990,7 +1109,8 @@ pub(crate) const CHAT_HISTORY_ITEM_PREVIEW_ROW: &str = "flex flex-row items-cent
 
 pub(crate) const CHAT_HISTORY_ITEM_PREVIEW: &str = "flex-[1_1_0] min-w-0 max-w-full m-0 p-0 border-0 bg-transparent overflow-hidden text-ellipsis whitespace-nowrap text-secondary-3 [font:inherit] text-[0.78rem] font-[550] leading-[1.35] text-left cursor-[inherit] pointer-events-none select-none group-data-[rail=true]/hp:hidden! group-data-[active=true]/item:text-secondary-1";
 
-pub(crate) const CHAT_HISTORY_ITEM_RUNNING: &str = "shrink-0 ml-[6px] text-[11px] leading-[1.2] text-brand";
+pub(crate) const CHAT_HISTORY_ITEM_RUNNING: &str =
+    "shrink-0 ml-[6px] text-[11px] leading-[1.2] text-brand";
 
 pub(crate) const CHAT_HISTORY_EDIT_ACTION: &str = "w-[1.35rem] min-w-[1.35rem] h-[1.35rem] min-h-[1.35rem] inline-flex items-center justify-center shrink-0 border-0 rounded-[0.3rem] bg-transparent text-secondary-3 cursor-pointer opacity-0 pointer-events-none transition-[opacity,color,background] duration-[0.12s] ease-out hover:text-brand hover:bg-primary-1 disabled:opacity-50 disabled:cursor-not-allowed group-data-[editing=true]/hrow:opacity-100 group-data-[editing=true]/hrow:pointer-events-auto";
 
@@ -1002,11 +1122,13 @@ pub(crate) const AGENT_DETAIL_BACKDROP: &str = "fixed inset-0 z-[140] flex items
 
 pub(crate) const AGENT_DETAIL_MODAL: &str = "w-[min(860px,94vw)] max-h-[min(82vh,760px)] flex flex-col overflow-hidden border rounded-[0.8rem] border-border-light bg-primary shadow-[0_28px_80px_var(--shadow-color)]";
 
-pub(crate) const AGENT_DETAIL_HEAD: &str = "flex items-start justify-between gap-[1rem] px-[1.1rem] py-[1rem] border-b border-primary-2";
+pub(crate) const AGENT_DETAIL_HEAD: &str =
+    "flex items-start justify-between gap-[1rem] px-[1.1rem] py-[1rem] border-b border-primary-2";
 
 pub(crate) const AGENT_DETAIL_TITLE: &str = "m-0 text-secondary-1 text-[1rem] font-black";
 
-pub(crate) const AGENT_DETAIL_SUBTITLE: &str = "mt-[0.22rem] mb-0 ml-0 mr-0 text-secondary-3 text-[0.76rem] leading-[1.45]";
+pub(crate) const AGENT_DETAIL_SUBTITLE: &str =
+    "mt-[0.22rem] mb-0 ml-0 mr-0 text-secondary-3 text-[0.76rem] leading-[1.45]";
 
 pub(crate) const AGENT_DETAIL_CLOSE: &str = "w-[2rem] h-[2rem] inline-flex items-center justify-center shrink-0 border rounded-[0.55rem] border-border-light text-secondary-3 bg-primary cursor-default hover:text-brand hover:bg-[var(--ac-color-eff6ff)]";
 
@@ -1015,9 +1137,11 @@ pub(crate) const AGENT_DETAIL_META: &str = "flex flex-wrap gap-[0.45rem] pt-[0.8
 
 pub(crate) const AGENT_DETAIL_COPY: &str = "ml-auto inline-flex items-center gap-[0.35rem] px-[0.58rem] py-[0.28rem] rounded-full border border-border text-[var(--ac-color-2563eb)] bg-[var(--ac-color-eff6ff)] text-[0.68rem] font-black cursor-pointer hover:bg-[var(--border-color-light)]";
 
-pub(crate) const AGENT_DETAIL_BODY: &str = "grid gap-[0.85rem] overflow-y-auto px-[1.1rem] pt-[1rem] pb-[1.1rem]";
+pub(crate) const AGENT_DETAIL_BODY: &str =
+    "grid gap-[0.85rem] overflow-y-auto px-[1.1rem] pt-[1rem] pb-[1.1rem]";
 
-pub(crate) const AGENT_DETAIL_STEP: &str = "p-[0.9rem] border rounded-[0.7rem] border-primary-2 bg-primary-1";
+pub(crate) const AGENT_DETAIL_STEP: &str =
+    "p-[0.9rem] border rounded-[0.7rem] border-primary-2 bg-primary-1";
 
 /// 步骤/工具头（span 尾注由 `[&>span]` 排）。
 pub(crate) const AGENT_DETAIL_STEP_HEAD: &str = "flex items-center justify-between gap-[0.75rem] text-secondary-1 text-[0.78rem] [&>span]:shrink-0 [&>span]:text-secondary-3 [&>span]:text-[0.68rem] [&>span]:font-[850]";
@@ -1026,11 +1150,13 @@ pub(crate) const AGENT_DETAIL_TIMING: &str = "flex flex-wrap gap-[0.4rem] mt-[0.
 
 pub(crate) const AGENT_DETAIL_TOOL: &str = "mt-[0.8rem] pt-[0.8rem] border-t border-primary-2";
 
-pub(crate) const AGENT_DETAIL_BLOCK_TITLE: &str = "mt-[0.7rem] mb-[0.35rem] mx-0 text-secondary-3 text-[0.68rem] font-black uppercase";
+pub(crate) const AGENT_DETAIL_BLOCK_TITLE: &str =
+    "mt-[0.7rem] mb-[0.35rem] mx-0 text-secondary-3 text-[0.68rem] font-black uppercase";
 
 pub(crate) const AGENT_DETAIL_PRE: &str = "max-h-[16rem] m-0 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] border rounded-[0.55rem] border-border-light p-[0.7rem] text-secondary-3 bg-primary text-[0.72rem] leading-[1.55] [font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,'Liberation_Mono',monospace]";
 
-pub(crate) const AGENT_DETAIL_ERROR: &str = "p-[1.2rem] text-[var(--ac-color-991b1b)] text-[0.9rem] font-[750]";
+pub(crate) const AGENT_DETAIL_ERROR: &str =
+    "p-[1.2rem] text-[var(--ac-color-991b1b)] text-[0.9rem] font-[750]";
 
 pub(crate) const AGENT_DETAIL_SKEL_WRAP: &str = "px-0 py-[1rem]";
 
@@ -1054,11 +1180,13 @@ pub(crate) const NATIVE_TITLEBAR: &str = "relative flex items-center h-[32px] sh
 
 pub(crate) const NATIVE_TITLEBAR_WINDOWS: &str = "pt-0 pr-0 pb-0 pl-[10px] gap-[6px]";
 
-pub(crate) const NATIVE_TITLEBAR_MACOS: &str = "h-[28px] pt-0 pr-[8px] pb-0 pl-0 gap-[6px] ac-native-titlebar--macos";
+pub(crate) const NATIVE_TITLEBAR_MACOS: &str =
+    "h-[28px] pt-0 pr-[8px] pb-0 pl-0 gap-[6px] ac-native-titlebar--macos";
 
 pub(crate) const NATIVE_TITLEBAR_DRAG: &str = "flex-1 flex items-center self-stretch min-h-0 cursor-default text-[13px] text-secondary-3 font-semibold";
 
-pub(crate) const NATIVE_TITLEBAR_ACTIONS: &str = "inline-flex items-center justify-center self-center gap-[2px]";
+pub(crate) const NATIVE_TITLEBAR_ACTIONS: &str =
+    "inline-flex items-center justify-center self-center gap-[2px]";
 
 pub(crate) const NATIVE_TITLEBAR_BTN: &str = "appearance-none border-0 shadow-none bg-transparent box-border inline-flex items-center justify-center w-[24px] h-[24px] min-w-[24px] min-h-[24px] p-0 m-0 leading-none rounded-[5px] hover:shadow-none focus-visible:outline-2 focus-visible:outline-[color-mix(in_srgb,var(--brand)_55%,transparent)] focus-visible:outline-offset-2 [&_svg]:block [&_svg]:shrink-0";
 
@@ -1068,13 +1196,16 @@ pub(crate) const NATIVE_CAPTION: &str = "flex flex-row items-stretch shrink-0 h-
 
 pub(crate) const NATIVE_CAPTION_BTN: &str = "appearance-none relative inline-flex items-center justify-center w-[46px] h-full min-w-[46px] m-0 p-0 border-0 rounded-none bg-transparent text-secondary-1 cursor-default shadow-none hover:bg-[color-mix(in_srgb,var(--secondary-color-1)_8%,transparent)] active:bg-[color-mix(in_srgb,var(--secondary-color-1)_14%,transparent)] focus-visible:outline-2 focus-visible:outline-[color-mix(in_srgb,var(--brand)_55%,transparent)] focus-visible:outline-offset-[-2px]";
 
-pub(crate) const NATIVE_CAPTION_CLOSE: &str = "hover:bg-[#e81123] hover:text-white active:bg-[#f1707a] active:text-white";
+pub(crate) const NATIVE_CAPTION_CLOSE: &str =
+    "hover:bg-[#e81123] hover:text-white active:bg-[#f1707a] active:text-white";
 
-pub(crate) const NATIVE_CAPTION_ICON: &str = "block w-[10px] h-[10px] box-border pointer-events-none";
+pub(crate) const NATIVE_CAPTION_ICON: &str =
+    "block w-[10px] h-[10px] box-border pointer-events-none";
 
 pub(crate) const NATIVE_CAPTION_ICON_MIN: &str = "w-[10px] h-px bg-current";
 
-pub(crate) const NATIVE_CAPTION_ICON_MAX: &str = "w-[10px] h-[10px] border border-current bg-transparent";
+pub(crate) const NATIVE_CAPTION_ICON_MAX: &str =
+    "w-[10px] h-[10px] border border-current bg-transparent";
 
 pub(crate) const NATIVE_CAPTION_ICON_RESTORE: &str = "relative w-[10px] h-[10px] border-0 bg-transparent before:[content:''] before:absolute before:box-border before:border before:border-current before:bg-transparent before:top-0 before:right-0 before:w-[8px] before:h-[8px] after:[content:''] after:absolute after:left-0 after:bottom-0 after:w-[8px] after:h-[8px] after:border after:border-current after:bg-[color-mix(in_srgb,var(--primary-color-1)_80%,transparent)]";
 
@@ -1107,7 +1238,8 @@ pub(crate) const WEB_TITLEBAR_REVEAL: &str = "group/tbr fixed top-0 left-0 right
 pub(crate) const WEB_TITLEBAR_DOCK: &str = "relative! top-auto! left-auto! right-auto! w-full h-auto! min-h-[34px] z-[12] shrink-0 hover:h-auto! dark:before:hidden";
 
 /// 顶层悬浮恢复条（覆盖在内容上方，仅自身可点）。
-pub(crate) const WEB_TITLEBAR_FLOATING: &str = "absolute top-0 left-0 right-0 z-[90] pointer-events-none [&>*]:pointer-events-auto";
+pub(crate) const WEB_TITLEBAR_FLOATING: &str =
+    "absolute top-0 left-0 right-0 z-[90] pointer-events-none [&>*]:pointer-events-auto";
 
 /// 标题栏内容行。
 pub(crate) const WEB_TITLEBAR: &str = "absolute top-0 left-0 right-0 flex items-center h-[34px] px-4 py-0 group-data-[dock=true]/tbr:relative group-data-[dock=true]/tbr:inset-auto group-data-[dock=true]/tbr:h-[34px]";
@@ -1134,11 +1266,13 @@ pub(crate) const TERMINAL_PANEL_HOST: &str = "flex-[0_0_auto] flex flex-col min-
 /// 终端面板（暗色顶部银河横线；等宽字体族内联）。
 pub(crate) const TERMINAL_PANEL: &str = "relative flex-[1_1_auto] flex flex-col min-h-0 h-full border-t border-primary-2 bg-primary-1 dark:border-t-transparent dark:before:[content:''] dark:before:absolute dark:before:left-0 dark:before:right-0 dark:before:top-0 dark:before:h-px dark:before:z-[6] dark:before:pointer-events-none dark:before:opacity-[var(--ac-sand-opacity)] dark:before:bg-[var(--ac-sand-grad-x)]";
 
-pub(crate) const TERMINAL_RESIZER: &str = "absolute -top-[3px] left-0 right-0 h-[6px] cursor-row-resize z-[2] bg-transparent";
+pub(crate) const TERMINAL_RESIZER: &str =
+    "absolute -top-[3px] left-0 right-0 h-[6px] cursor-row-resize z-[2] bg-transparent";
 
 pub(crate) const TERMINAL_TOOLBAR: &str = "flex items-center justify-between gap-[8px] shrink-0 h-[1.75rem] pt-0 pr-[0.2rem] pb-0 pl-[10px] box-border bg-transparent";
 
-pub(crate) const TERMINAL_TOOLBAR_TITLE: &str = "text-[11px] font-medium text-secondary-3 tracking-[0.01em]";
+pub(crate) const TERMINAL_TOOLBAR_TITLE: &str =
+    "text-[11px] font-medium text-secondary-3 tracking-[0.01em]";
 
 pub(crate) const TERMINAL_TOOLBAR_ACTIONS: &str = "inline-flex items-center gap-[2px]";
 
@@ -1168,8 +1302,13 @@ pub(crate) const TERMINAL_ERROR: &str = "flex-[1_1_auto] flex flex-col items-sta
 
 // ——————————————————————————— 中间栏文本编辑器 ———————————————————————————
 
-/// 编辑器根容器（字号/行高用自定义属性，gutter 与文本层共用）。
-pub(crate) const EDITOR: &str = "relative flex flex-col gap-0 h-full min-h-0 [--ac-editor-fs:0.8rem] [--ac-editor-lh:1.45]";
+/// 编辑器根容器（字号 / 行高用自定义属性，行号槽与文本层共用）。
+///
+/// 行高只有一个来源（`--ac-editor-line-height`），行号列与三层正文都引用它：WKWebView 会把
+/// 行盒按设备像素取整（11.2px 字号下 16.24px 实走 16px），只要两层引用同一个值，取整结果
+/// 就一致。改行高只改这个变量，别在子层另写 `leading-*`。
+pub(crate) const EDITOR: &str =
+    "relative flex flex-col gap-0 h-full min-h-0 [--ac-editor-fs:0.8rem] [--ac-editor-line-height:calc(var(--ac-editor-fs)*1.45)]";
 
 /// 查找 / 替换浮层。
 pub(crate) const FIND: &str = "absolute top-[0.55rem] right-3 z-[8] flex flex-col gap-[0.35rem] min-w-[min(420px,calc(100%-1.5rem))] max-w-[min(520px,calc(100%-1.5rem))] px-[0.45rem] py-[0.4rem] rounded-lg border border-[color-mix(in_srgb,var(--secondary-color-3)_28%,transparent)] bg-[color-mix(in_srgb,var(--primary-color,#fff)_92%,var(--secondary-color-3))] shadow-[0_10px_28px_rgb(15_23_42/0.14)] box-border dark:border-[#2e2e33] dark:bg-[#1c1c20] dark:shadow-[0_12px_32px_rgb(0_0_0/0.45)]";
@@ -1193,7 +1332,8 @@ pub(crate) const FIND_INPUT: &str = "flex-auto min-w-0 h-[1.7rem] border-0 outli
 pub(crate) const FIND_OPT: &str = "shrink-0 inline-flex items-center justify-center w-[1.45rem] h-[1.45rem] border-0 rounded bg-transparent text-[var(--text-secondary,var(--secondary-color-3))] cursor-pointer hover:bg-[color-mix(in_srgb,var(--secondary-color-3)_12%,transparent)] hover:text-secondary-1 data-[active=true]:bg-[color-mix(in_srgb,var(--ac-color-3b82f6,#3b82f6)_18%,transparent)] data-[active=true]:text-[var(--ac-color-1d4ed8,#1d4ed8)] dark:text-[#a1a1aa] dark:hover:bg-[#2a2a2e] dark:hover:text-[#f4f4f5] dark:data-[active=true]:bg-[rgb(59_130_246/0.22)] dark:data-[active=true]:text-[#93c5fd]";
 
 /// 行尾按钮组容器。
-pub(crate) const FIND_ACTIONS: &str = "shrink-0 inline-flex items-center justify-end gap-[0.1rem] min-w-[9.5rem] mt-[0.05rem]";
+pub(crate) const FIND_ACTIONS: &str =
+    "shrink-0 inline-flex items-center justify-end gap-[0.1rem] min-w-[9.5rem] mt-[0.05rem]";
 
 /// 命中计数；无命中时变橙（`data-empty`）。
 pub(crate) const FIND_COUNT: &str = "min-w-[5.5rem] mr-[0.2rem] text-[0.72rem] font-semibold text-[var(--text-secondary,var(--secondary-color-3))] text-right whitespace-nowrap data-[empty=true]:text-[var(--ac-color-f97316,#f97316)] dark:text-[#a1a1aa] dark:data-[empty=true]:text-[#fb923c]";
@@ -1219,19 +1359,33 @@ pub(crate) const EDITOR_SAVE_NOTICE: &str =
 pub(crate) const EDITOR_SCROLL: &str = "flex-1 min-h-0 overflow-auto";
 
 /// 代码行容器（行数由 `--ac-editor-lines` 控制）。
-pub(crate) const EDITOR_CODE: &str = "flex items-stretch min-h-full box-border [--ac-editor-lines:1]";
+pub(crate) const EDITOR_CODE: &str =
+    "flex items-stretch min-h-full box-border [--ac-editor-lines:1]";
 
 /// 行号槽。暗色下用 `::after` 画一条「流沙渐变」替代右边框。
-pub(crate) const EDITOR_GUTTER: &str = "shrink-0 sticky left-0 z-[2] min-w-[2.6rem] px-[0.55rem] pt-[0.85rem] pb-[1.1rem] pl-[0.65rem] box-border text-right select-none text-[var(--text-secondary,var(--secondary-color-3))] opacity-62 font-mono [font-size:var(--ac-editor-fs)] [line-height:var(--ac-editor-lh)] bg-[color-mix(in_srgb,var(--secondary-color-3)_7%,var(--primary-color,#fff))] border-r border-[color-mix(in_srgb,var(--secondary-color-3)_18%,transparent)] dark:bg-[#121214] dark:border-r-transparent dark:text-[#6e7681] dark:opacity-100 dark:after:[content:''] dark:after:absolute dark:after:top-0 dark:after:right-0 dark:after:bottom-0 dark:after:w-px dark:after:z-[2] dark:after:pointer-events-none dark:after:opacity-[var(--ac-sand-opacity)] dark:after:bg-[var(--ac-sand-grad-y)]";
+///
+/// `z-[3]` 必须高于 textarea（`z-[2]`）：横向滚动时正文要从行号槽下面滑过，否则选框会盖住它。
+pub(crate) const EDITOR_GUTTER: &str = "shrink-0 sticky left-0 z-[3] min-w-[2.6rem] px-[0.55rem] pt-[0.85rem] pb-[1.1rem] pl-[0.65rem] box-border text-right select-none text-[var(--text-secondary,var(--secondary-color-3))] opacity-62 font-mono [font-size:var(--ac-editor-fs)] bg-[color-mix(in_srgb,var(--secondary-color-3)_7%,var(--primary-color,#fff))] border-r border-[color-mix(in_srgb,var(--secondary-color-3)_18%,transparent)] dark:bg-[#121214] dark:border-r-transparent dark:text-[#6e7681] dark:opacity-100 dark:after:[content:''] dark:after:absolute dark:after:top-0 dark:after:right-0 dark:after:bottom-0 dark:after:w-px dark:after:z-[2] dark:after:pointer-events-none dark:after:opacity-[var(--ac-sand-opacity)] dark:after:bg-[var(--ac-sand-grad-y)]";
 
-/// 单行行号。
-pub(crate) const EDITOR_LN: &str = "h-[calc(var(--ac-editor-fs)*var(--ac-editor-lh))]";
+/// 行号列：整列一个 `pre`，行号逐行 `\n` 分隔。
+///
+/// 行高只能由文本行盒推出，**不要给行号行写 `height`**：显式 height 是精确值（16.24px），
+/// 而正文行盒会被 WKWebView 按设备像素取整（同字号下实走 16px），每行差 0.24px，336 行就
+/// 错开 80px。写成文本行盒（`line-height`）后两层取整路径一致，实测首行同为 72.89px、
+/// 逐行推进同为 16.000px。顺带把「一行一个节点」缩成 1 个节点。
+pub(crate) const EDITOR_LN: &str =
+    "m-0 whitespace-pre text-right [line-height:var(--ac-editor-line-height)]";
 
 /// 文本层容器（查找底色 / 高亮 / textarea 三层叠加）。
-pub(crate) const EDITOR_SURFACE: &str = "relative flex-1 min-w-0 w-full";
+///
+/// 编辑器不软换行（`whitespace-pre`），所以容器至少要能装下最长那行，否则尾部既画不出
+/// 也点不到：`--ac-editor-cols`（最长行的可视列数）× `1.05ch`（多留 5% 给字体回退，宁宽
+/// 勿裁）撑出下限，超出部分交给 `EDITOR_SCROLL` 横向滚动，行号槽靠 `sticky` 留在左侧。
+/// `ch` 按元素自身字体解析，故这里必须显式声明等宽字体与字号，才能和高亮层逐字对齐。
+pub(crate) const EDITOR_SURFACE: &str = "relative flex-1 font-mono [font-size:var(--ac-editor-fs)] min-w-[calc(var(--ac-editor-cols,1)*1.05ch+2.4rem)]";
 
 /// 查找命中底色层（透明字，只露 mark 背景）。
-pub(crate) const EDITOR_FIND_MARKS: &str = "absolute inset-0 z-0 box-border m-0 px-[1.1rem] pt-[0.85rem] pb-[1.1rem] pl-[0.75rem] overflow-hidden pointer-events-none whitespace-pre [tab-size:4] [word-wrap:normal] [overflow-wrap:normal] text-transparent [-webkit-text-fill-color:transparent] font-mono [font-size:var(--ac-editor-fs)] [line-height:var(--ac-editor-lh)]";
+pub(crate) const EDITOR_FIND_MARKS: &str = "absolute inset-0 z-0 box-border m-0 px-[1.1rem] pt-[0.85rem] pb-[1.1rem] pl-[0.75rem] overflow-hidden pointer-events-none whitespace-pre [tab-size:4] [word-wrap:normal] [overflow-wrap:normal] text-transparent [-webkit-text-fill-color:transparent] font-mono [font-size:var(--ac-editor-fs)] [line-height:var(--ac-editor-line-height)]";
 
 /// 单条命中底色。
 pub(crate) const FIND_HIT: &str = "text-transparent [-webkit-text-fill-color:transparent] bg-[color-mix(in_srgb,#eab308_42%,transparent)] rounded-[2px] [box-decoration-break:clone] [-webkit-box-decoration-break:clone] dark:bg-[color-mix(in_srgb,#eab308_38%,transparent)]";
@@ -1240,10 +1394,13 @@ pub(crate) const FIND_HIT: &str = "text-transparent [-webkit-text-fill-color:tra
 pub(crate) const FIND_HIT_CURRENT: &str = "text-transparent [-webkit-text-fill-color:transparent] bg-[color-mix(in_srgb,#f59e0b_72%,transparent)] rounded-[2px] [box-decoration-break:clone] [-webkit-box-decoration-break:clone] outline outline-1 outline-[color-mix(in_srgb,#d97706_55%,transparent)] dark:bg-[color-mix(in_srgb,#fbbf24_55%,transparent)] dark:outline-[color-mix(in_srgb,#f59e0b_65%,transparent)]";
 
 /// 语法高亮层。
-pub(crate) const EDITOR_HIGHLIGHT: &str = "absolute inset-0 z-[1] box-border m-0 px-[1.1rem] pt-[0.85rem] pb-[1.1rem] pl-[0.75rem] overflow-hidden pointer-events-none whitespace-pre [tab-size:4] [word-wrap:normal] [overflow-wrap:normal] text-secondary-1 bg-transparent font-mono [font-size:var(--ac-editor-fs)] [line-height:var(--ac-editor-lh)] dark:text-[#cccccc]";
+pub(crate) const EDITOR_HIGHLIGHT: &str = "absolute inset-0 z-[1] box-border m-0 px-[1.1rem] pt-[0.85rem] pb-[1.1rem] pl-[0.75rem] overflow-hidden pointer-events-none whitespace-pre [tab-size:4] [word-wrap:normal] [overflow-wrap:normal] text-secondary-1 bg-transparent font-mono [font-size:var(--ac-editor-fs)] [line-height:var(--ac-editor-line-height)] dark:text-[#cccccc]";
 
 /// 真正的输入层（透明字，只留光标）。
-pub(crate) const EDITOR_TEXTAREA: &str = "relative z-[2] block w-full min-w-0 box-border resize-none overflow-hidden h-[calc(var(--ac-editor-lines)*var(--ac-editor-fs)*var(--ac-editor-lh))] min-h-[calc(100%-1.95rem)] m-0 px-[1.1rem] pt-[0.85rem] pb-[1.1rem] pl-[0.75rem] border-0 rounded-none bg-transparent text-transparent [-webkit-text-fill-color:transparent] caret-secondary-1 font-mono [font-size:var(--ac-editor-fs)] [line-height:var(--ac-editor-lh)] whitespace-pre [tab-size:4] outline-none selection:bg-[color-mix(in_srgb,var(--brand,#3b82f6)_28%,transparent)] dark:[caret-color:#cccccc]";
+///
+/// 高度必须含自身上下内边距（0.85rem + 1.1rem）：`box-border` 下少算这 1.95rem 会让
+/// 内容盒比高亮层矮一行多，最后一行尾部的字符就画不出选框、光标也进不去。
+pub(crate) const EDITOR_TEXTAREA: &str = "relative z-[2] block w-full min-w-0 box-border resize-none overflow-hidden h-[calc(var(--ac-editor-lines)*var(--ac-editor-line-height)+1.95rem)] min-h-[calc(100%-1.95rem)] m-0 px-[1.1rem] pt-[0.85rem] pb-[1.1rem] pl-[0.75rem] border-0 rounded-none bg-transparent text-transparent [-webkit-text-fill-color:transparent] caret-secondary-1 font-mono [font-size:var(--ac-editor-fs)] [line-height:var(--ac-editor-line-height)] whitespace-pre [tab-size:4] outline-none selection:bg-[color-mix(in_srgb,var(--brand,#3b82f6)_28%,transparent)] dark:[caret-color:#cccccc]";
 
 /// 读取出错提示。
 pub(crate) const EDITOR_ERROR: &str =
@@ -1260,8 +1417,7 @@ pub(crate) const DIFF: &str =
     "flex flex-col gap-[0.65rem] h-full min-h-0 px-[0.85rem] pt-3 pb-[0.85rem] box-border overflow-hidden";
 
 /// diff 头部行。
-pub(crate) const DIFF_HEADER: &str =
-    "flex items-start justify-between gap-3 shrink-0 px-1";
+pub(crate) const DIFF_HEADER: &str = "flex items-start justify-between gap-3 shrink-0 px-1";
 
 /// 标题区。
 pub(crate) const DIFF_HEADING: &str = "min-w-0";
@@ -1327,7 +1483,8 @@ pub(crate) const SIDEBAR_HIDDEN: &str = "min-w-0! max-w-0! w-0! flex-[0_0_0]! ov
 pub(crate) const SIDEBAR_SCROLL: &str = "flex-1 overflow-y-auto px-4 pt-0 pb-6 flex flex-col gap-6 bg-[radial-gradient(circle_at_10%_5%,var(--ac-color-4285f42e),transparent_20%),linear-gradient(180deg,var(--primary-color-1),var(--primary-color-1))]";
 
 /// 顶部图标导航条（与中间标签栏同高）。
-pub(crate) const SIDEBAR_NAV: &str = "flex flex-row items-center gap-1 shrink-0 box-border min-h-[28px]";
+pub(crate) const SIDEBAR_NAV: &str =
+    "flex flex-row items-center gap-1 shrink-0 box-border min-h-[28px]";
 
 /// 导航图标按钮；激活态交给 `data-active`。
 pub(crate) const SIDEBAR_NAV_ITEM: &str = "inline-flex items-center justify-center w-6 h-6 min-w-6 min-h-6 p-0 border-0 rounded-[5px] bg-transparent text-secondary-2 cursor-pointer transition-[color,background-color] duration-150 ease-out hover:bg-border-light data-[active=true]:text-brand";
@@ -1360,7 +1517,8 @@ pub(crate) const AGENT_DELETE_ICON: &str = "block";
 pub(crate) const AGENT_ROW: &str = "flex items-center gap-[0.625rem] min-h-9";
 
 /// 头像圆角方块。
-pub(crate) const AGENT_AVATAR: &str = "w-9 h-9 rounded-xl flex items-center justify-center overflow-hidden shrink-0";
+pub(crate) const AGENT_AVATAR: &str =
+    "w-9 h-9 rounded-xl flex items-center justify-center overflow-hidden shrink-0";
 
 /// 头像图片。
 pub(crate) const AGENT_AVATAR_IMG: &str = "w-full h-full object-contain";
@@ -1381,10 +1539,12 @@ pub(crate) const SIDEBAR_RESIZER: &str = "absolute top-0 bottom-0 -right-[5px] w
 pub(crate) const CENTER: &str = "flex-1 min-w-0 flex flex-col overflow-hidden bg-primary shadow-[-2px_4px_20px_var(--shadow-color)] dark:shadow-none opacity-100 translate-x-0 transition-[flex,opacity,transform] duration-[0.22s] ease-out group-data-[resizing=true]/root:[transition:none]!";
 
 /// 中间栏收起中。
-pub(crate) const CENTER_SHUTTING: &str = "flex-[0_0_0]! opacity-0 translate-x-[18px] pointer-events-none";
+pub(crate) const CENTER_SHUTTING: &str =
+    "flex-[0_0_0]! opacity-0 translate-x-[18px] pointer-events-none";
 
 /// 中间栏已收起。
-pub(crate) const CENTER_HIDDEN: &str = "flex-[0_0_0] opacity-0 translate-x-[18px] pointer-events-none";
+pub(crate) const CENTER_HIDDEN: &str =
+    "flex-[0_0_0] opacity-0 translate-x-[18px] pointer-events-none";
 
 /// 标签栏。
 pub(crate) const CENTER_TABS: &str = "relative flex shrink-0 items-stretch gap-0 min-h-[28px] pt-0 pr-1 pb-0 pl-[6px] overflow-hidden border-b border-border-light bg-primary [&::-webkit-scrollbar]:h-[3px] dark:border-b-transparent dark:after:[content:''] dark:after:absolute dark:after:left-0 dark:after:right-0 dark:after:bottom-0 dark:after:h-px dark:after:z-[6] dark:after:pointer-events-none dark:after:opacity-[var(--ac-sand-opacity)] dark:after:bg-[var(--ac-sand-grad-x)]";
@@ -1405,7 +1565,8 @@ pub(crate) const CENTER_TAB_CTX_LABEL: &str = "flex-auto min-w-0 text-left";
 pub(crate) const CENTER_TAB_CTX_KBD: &str = "shrink-0 ml-auto pl-4 text-[0.68rem] font-normal text-text-tertiary tracking-[0.02em] tabular-nums";
 
 /// 未保存圆点。
-pub(crate) const CENTER_TAB_DIRTY: &str = "shrink-0 text-[0.55rem] leading-none text-[var(--ac-color-f97316)] opacity-95";
+pub(crate) const CENTER_TAB_DIRTY: &str =
+    "shrink-0 text-[0.55rem] leading-none text-[var(--ac-color-f97316)] opacity-95";
 
 /// 关闭钮（悬停标签或激活时浮现）。
 pub(crate) const CENTER_TAB_CLOSE: &str = "inline-flex items-center justify-center shrink-0 w-[14px] h-[14px] m-0 p-0 border-0 rounded-[2px] bg-transparent text-text-tertiary opacity-0 cursor-pointer transition-[opacity,color,background] duration-[0.12s] ease-out group-hover/tab:opacity-55 group-data-[active=true]/tab:opacity-55 hover:opacity-100! hover:text-text-primary hover:bg-[color-mix(in_srgb,var(--secondary-color-3)_12%,transparent)]";
@@ -1423,7 +1584,8 @@ pub(crate) const CENTER_EMPTY: &str = "flex-1 w-full min-h-full box-border flex 
 pub(crate) const CENTER_EMPTY_LOGO_WRAP: &str = "relative flex items-center justify-center";
 
 /// 空态 logo。
-pub(crate) const CENTER_EMPTY_LOGO: &str = "w-[5.5rem] h-[5.5rem] object-cover rounded-full shrink-0 cursor-default select-none";
+pub(crate) const CENTER_EMPTY_LOGO: &str =
+    "w-[5.5rem] h-[5.5rem] object-cover rounded-full shrink-0 cursor-default select-none";
 
 /// 空态说明文案。
 pub(crate) const CENTER_EMPTY_INTRO: &str = "m-0 max-w-[22rem] text-[0.95rem] font-medium leading-[1.55] tracking-[0.04em] text-secondary-3";
@@ -1438,7 +1600,8 @@ pub(crate) const CENTER_EMPTY_OPEN_BTN: &str = "group/btn flex items-center just
 pub(crate) const CENTER_EMPTY_OPEN_BTN_LABEL: &str = "flex-auto text-left whitespace-nowrap";
 
 /// 空态操作行的快捷键容器。
-pub(crate) const CENTER_EMPTY_OPEN_BTN_KEYS: &str = "inline-flex items-center gap-[0.22rem] shrink-0";
+pub(crate) const CENTER_EMPTY_OPEN_BTN_KEYS: &str =
+    "inline-flex items-center gap-[0.22rem] shrink-0";
 
 /// 单个按键帽（`kbd`）。悬停按钮时描边与字色加深。
 pub(crate) const CENTER_EMPTY_KBD: &str = "inline-flex items-center justify-center min-w-[1.2rem] h-[1.2rem] px-[0.28rem] border border-[#c5cad3] border-b-[#a8b0bc] rounded-[0.28rem] bg-[linear-gradient(180deg,#ffffff_0%,#e9edf2_100%)] shadow-[inset_0_1px_0_rgb(255_255_255/0.95),0_1px_0_rgb(42_47_56/0.08)] text-[#5a6573] [font-family:inherit] text-[0.68rem] font-[650] leading-none group-hover/btn:text-[#3a4350] group-hover/btn:border-[#aeb5c0] dark:border-[#3a3a40] dark:border-b-[#2a2a2e] dark:bg-[linear-gradient(180deg,#2a2a2e_0%,#1a1a1d_100%)] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.06),0_1px_0_rgb(0_0_0/0.35)] dark:text-[#9d9d9d] dark:group-hover/btn:text-[#cccccc] dark:group-hover/btn:border-[#4a4a50]";
@@ -1478,18 +1641,21 @@ pub(crate) const DELETE_ROLE_MODAL_BACKDROP: &str = "z-[1230] [&_button]:w-full 
 
 pub(crate) const API_MODAL: &str = "w-[min(520px,90vw)] box-border px-[2.75rem] pt-[2.45rem] pb-[1.9rem] rounded-[1.8rem] bg-[linear-gradient(180deg,var(--primary-color),var(--primary-color-1))] border border-primary-2 shadow-[0_34px_90px_var(--shadow-color),inset_0_1px_0_var(--shadow-color)]";
 
-pub(crate) const API_MODAL_TITLE: &str = "m-0 text-secondary-1 text-[1.55rem] leading-[1.2] font-black tracking-[-0.04em]";
+pub(crate) const API_MODAL_TITLE: &str =
+    "m-0 text-secondary-1 text-[1.55rem] leading-[1.2] font-black tracking-[-0.04em]";
 
 /// 描述文案（`data-desc` 供叠层弹窗降级字重；strong 与正文同色）。
 pub(crate) const API_MODAL_DESC: &str = "mt-[0.85rem] mb-[0.85rem] mx-0 text-secondary-3 text-[0.88rem] leading-[1.7] font-[650] [&_strong]:text-secondary-3";
 
 pub(crate) const API_MODAL_FIELD: &str = "[&+&]:mt-[1.25rem]";
 
-pub(crate) const AUTH_LABEL: &str = "flex flex-col gap-[0.35rem] mb-[0.85rem] text-[0.72rem] font-bold text-secondary-3";
+pub(crate) const AUTH_LABEL: &str =
+    "flex flex-col gap-[0.35rem] mb-[0.85rem] text-[0.72rem] font-bold text-secondary-3";
 
 pub(crate) const API_MODAL_INPUT: &str = "w-full h-[3rem] box-border rounded-[0.85rem] border border-border bg-primary-1 px-[1.15rem] py-0 text-secondary-1 [font:inherit] text-[0.92rem] font-[650] outline-none placeholder:font-medium placeholder:text-[var(--primary-color-4)] focus:border-[var(--ac-color-93c5fd)] focus:shadow-[0_0_0_4px_var(--shadow-color)]";
 
-pub(crate) const API_MODAL_HELP: &str = "mt-[0.6rem] mb-0 ml-0 mr-0 text-[var(--primary-color-5)] text-[0.8rem] font-[650]";
+pub(crate) const API_MODAL_HELP: &str =
+    "mt-[0.6rem] mb-0 ml-0 mr-0 text-[var(--primary-color-5)] text-[0.8rem] font-[650]";
 
 pub(crate) const API_MODAL_ACTIONS: &str = "grid grid-cols-[1fr_1fr] gap-[1rem] mt-[2.25rem]";
 
@@ -1514,7 +1680,8 @@ pub(crate) const ROLE_AVATAR_IMG: &str = "relative z-[1] w-full h-full object-co
 
 pub(crate) const ROLE_NAME_INPUT: &str = "block w-full max-w-[28rem] m-0 ml-[-0.55rem] box-border border border-transparent rounded-[0.65rem] px-[0.55rem] py-[0.2rem] text-[1.55rem] leading-[1.2] font-extrabold tracking-[-0.03em] text-secondary-1 bg-transparent outline-none transition-[border-color,background-color,box-shadow] duration-150 hover:border-primary-2 hover:bg-primary-1 focus:border-border focus:bg-primary focus:shadow-[0_0_0_3px_var(--shadow-color)]";
 
-pub(crate) const ROLE_SUBTITLE: &str = "mt-[0.35rem] mb-0 ml-0 mr-0 text-[0.92rem] font-bold text-secondary-3";
+pub(crate) const ROLE_SUBTITLE: &str =
+    "mt-[0.35rem] mb-0 ml-0 mr-0 text-[0.92rem] font-bold text-secondary-3";
 
 pub(crate) const ROLE_DIVIDER: &str = "h-px mt-[1.5rem] mb-[1.6rem] mx-0 bg-primary-2";
 
@@ -1528,11 +1695,14 @@ pub(crate) const ROLE_BTN_ICON: &str = "inline-block shrink-0";
 /// 次按钮：仅保留角色面板的文字色，其余样式来自公共 [`CHAT_TOOLBAR_PILL`]（Agent 胶囊）。
 pub(crate) const ROLE_BTN_SECONDARY: &str = "text-[#111111] dark:text-text-primary";
 
-pub(crate) const PERSONA_PROMPT_CARD: &str = "mt-[1.75rem] p-0 border-0 rounded-none bg-transparent shadow-none";
+pub(crate) const PERSONA_PROMPT_CARD: &str =
+    "mt-[1.75rem] p-0 border-0 rounded-none bg-transparent shadow-none";
 
-pub(crate) const PERSONA_PROMPT_HEADER: &str = "flex items-center justify-between gap-[1rem] mb-[1rem]";
+pub(crate) const PERSONA_PROMPT_HEADER: &str =
+    "flex items-center justify-between gap-[1rem] mb-[1rem]";
 
-pub(crate) const PERSONA_PROMPT_TITLE: &str = "inline-flex items-center gap-[0.65rem] text-secondary-1 text-[1rem] font-extrabold";
+pub(crate) const PERSONA_PROMPT_TITLE: &str =
+    "inline-flex items-center gap-[0.65rem] text-secondary-1 text-[1rem] font-extrabold";
 
 pub(crate) const PERSONA_PROMPT_ICON: &str = "shrink-0";
 
@@ -1570,7 +1740,8 @@ pub(crate) const INSTALLED_EMPTY_ICON: &str = "opacity-45 text-[var(--primary-co
 pub(crate) const CHAT_MD: &str = "ac-chat-md font-medium [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_p]:m-[0.45em_0] [&_h1]:m-[0.85em_0_0.4em] [&_h2]:m-[0.85em_0_0.4em] [&_h3]:m-[0.85em_0_0.4em] [&_h4]:m-[0.85em_0_0.4em] [&_h1]:font-[750] [&_h2]:font-[750] [&_h3]:font-[750] [&_h4]:font-[750] [&_h1]:leading-[1.35] [&_h2]:leading-[1.35] [&_h3]:leading-[1.35] [&_h4]:leading-[1.35] [&_h1]:text-[1.05rem] [&_h2]:text-[0.98rem] [&_h3]:text-[0.92rem] [&_h4]:text-[0.92rem] [&_h1]:text-text-primary [&_h2]:text-text-primary [&_h3]:text-text-primary [&_h4]:text-text-primary [&_strong]:font-[750] [&_strong]:text-text-primary [&_em]:italic [&_hr]:m-[0.75em_0] [&_hr]:border-0 [&_hr]:border-t [&_hr]:border-t-solid [&_hr]:border-t-[var(--border-color-light)] [&_ul]:m-[0.4em_0] [&_ul]:pl-[1.25em] [&_ol]:m-[0.4em_0] [&_ol]:pl-[1.25em] [&_li]:m-[0.2em_0] [&_li>p]:m-[0.15em_0] [&_code]:px-[0.35em] [&_code]:py-[0.1em] [&_code]:rounded-[0.3rem] [&_code]:text-[0.9em] [&_code]:bg-[color-mix(in_srgb,var(--button-secondary)_65%,transparent)] [&_code]:[font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace] [&_pre]:m-[0.55em_0] [&_pre]:px-[0.75rem] [&_pre]:py-[0.65rem] [&_pre]:overflow-x-auto [&_pre]:rounded-[0.45rem] [&_pre]:text-[0.78rem] [&_pre]:leading-[1.5] [&_pre]:bg-[color-mix(in_srgb,var(--button-secondary)_75%,transparent)] [&_pre_code]:p-0 [&_pre_code]:bg-transparent [&_blockquote]:m-[0.5em_0] [&_blockquote]:pl-[0.75rem] [&_blockquote]:border-l-[3px] [&_blockquote]:border-l-solid [&_blockquote]:border-l-[var(--border-color)] [&_blockquote]:text-[var(--text-secondary)] [&_a]:text-brand [&_a]:underline [&_a]:underline-offset-[2px] [&_img]:inline-block [&_img]:w-[3.25rem] [&_img]:h-[3.25rem] [&_img]:object-cover [&_img]:align-middle [&_img]:mt-0 [&_img]:mr-[0.22rem] [&_img]:mb-[0.12rem] [&_img]:ml-0 [&_img]:rounded-[0.45rem] [&_img]:border [&_img]:border-primary-2 [&_img]:bg-primary-1 [&_table]:w-max [&_table]:min-w-full [&_table]:m-0 [&_table]:border-collapse [&_table]:text-[0.8rem] [&_th]:px-[0.5rem] [&_th]:py-[0.35rem] [&_td]:px-[0.5rem] [&_td]:py-[0.35rem] [&_th]:border [&_td]:border [&_th]:border-[var(--border-color-light)] [&_td]:border-[var(--border-color-light)] [&_th]:text-left [&_td]:text-left [&_th]:font-bold [&_th]:bg-[color-mix(in_srgb,var(--button-secondary)_50%,transparent)]";
 
 /// 错误消息形态（图标前置 + 正文占满）。
-pub(crate) const CHAT_MD_ERROR: &str = "flex items-start gap-[0.4rem] [&_.ac-chat-md-body]:flex-1 [&_.ac-chat-md-body]:min-w-0";
+pub(crate) const CHAT_MD_ERROR: &str =
+    "flex items-start gap-[0.4rem] [&_.ac-chat-md-body]:flex-1 [&_.ac-chat-md-body]:min-w-0";
 
 pub(crate) const CHAT_ERROR_ICON: &str = "shrink-0 inline-flex items-center justify-center mt-[0.12em] text-[var(--ac-chat-error-icon)] leading-none";
 
@@ -1580,14 +1751,19 @@ pub(crate) const CHAT_MD_CHUNK: &str = "[&>*:first-child]:mt-0 [&>*:last-child]:
 
 // —— 代码块（带工具条）——
 
-pub(crate) const CHAT_CODE: &str = "m-[0.55em_0] rounded-[0.375rem] overflow-hidden border border-primary-2 bg-primary";
+pub(crate) const CHAT_CODE: &str =
+    "m-[0.55em_0] rounded-[0.375rem] overflow-hidden border border-primary-2 bg-primary";
 
 pub(crate) const CHAT_CODE_TOOLBAR: &str = "flex items-center justify-between gap-[0.5rem] min-h-[1.85rem] pt-[0.2rem] pr-[0.35rem] pb-[0.2rem] pl-[0.7rem] border-b border-[color-mix(in_srgb,var(--primary-color-2)_88%,transparent)] bg-primary-1";
 
 pub(crate) const CHAT_CODE_META: &str = "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[0.65rem] font-medium tracking-[0.01em] leading-[1.2] text-[var(--text-tertiary)] [font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace]";
 
-pub(crate) const CHAT_CODE_ACTIONS: &str = "flex shrink-0 items-center gap-[0.1rem] relative z-[2] pointer-events-auto";
+pub(crate) const CHAT_CODE_ACTIONS: &str =
+    "flex shrink-0 items-center gap-[0.1rem] relative z-[2] pointer-events-auto";
 
 pub(crate) const CHAT_CODE_BTN: &str = "inline-flex items-center gap-[0.28rem] px-[0.4rem] py-[0.22rem] border-0 rounded-[0.25rem] text-[0.66rem] font-medium leading-none text-[var(--text-tertiary)] bg-transparent cursor-pointer pointer-events-auto transition-[color,background-color] duration-150 [&_svg]:shrink-0 [&_svg]:opacity-85 hover:text-text-primary hover:bg-[color-mix(in_srgb,var(--primary-color-2)_55%,transparent)] hover:[&_svg]:opacity-100 focus-visible:outline-2 focus-visible:outline-[color-mix(in_srgb,var(--brand)_35%,transparent)] focus-visible:outline-offset-[1px]";
+
+/// 代码块「运行」按钮：品牌色强调，与普通复制按钮区分。
+pub(crate) const CHAT_CODE_RUN_BTN: &str = "inline-flex items-center gap-[0.28rem] px-[0.42rem] py-[0.22rem] border-0 rounded-[0.25rem] text-[0.66rem] font-medium leading-none text-brand bg-[color-mix(in_srgb,var(--brand)_10%,transparent)] cursor-pointer pointer-events-auto transition-[color,background-color] duration-150 [&_svg]:shrink-0 [&_svg]:opacity-90 hover:text-brand hover:bg-[color-mix(in_srgb,var(--brand)_20%,transparent)] hover:[&_svg]:opacity-100 focus-visible:outline-2 focus-visible:outline-[color-mix(in_srgb,var(--brand)_35%,transparent)] focus-visible:outline-offset-[1px]";
 
 pub(crate) const CHAT_CODE_PRE: &str = "m-0 px-[0.85rem] py-[0.7rem] overflow-x-auto text-[0.78rem] leading-[1.55] text-secondary-1 bg-primary [tab-size:2] [&_code]:p-0 [&_code]:bg-transparent [&_code]:text-inherit [&_code]:leading-[inherit] [&_code]:[font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace]";

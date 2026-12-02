@@ -26,30 +26,31 @@ use dioxus_free_icons::icons::ld_icons::{
     LdArrowUp, LdBug, LdCheck, LdChevronDown, LdChevronRight, LdChevronUp, LdChevronsDown, LdCopy,
     LdDownload, LdEye, LdFileSearch, LdFolder, LdGlobe, LdInfinity, LdListTodo, LdMessageCircle,
     LdMessageSquare, LdPaperclip, LdPencil, LdPlus, LdRefreshCw, LdSave, LdScrollText, LdSearch,
-    LdShieldCheck, LdSparkles, LdTrash2, LdWandSparkles, LdWifi, LdX,
+    LdShieldCheck, LdSparkles, LdTrash2, LdUndo2, LdWandSparkles, LdWifi, LdX,
 };
 use dioxus_free_icons::Icon;
 use keyboard_types::{Key, Modifiers};
 
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+use crate::chat::attachment_from_terminal_selection;
 use crate::chat::{
-    activate_role, attachment_from_file_data, attachment_from_path,
-    ce_clear, ce_clear_now, ce_focus_end, ce_insert_chip,
-    ce_insert_text, ce_restore_take, ce_set_html, ce_set_html_wait, ce_take, chip_html,
-    compose_user_payload, composer_seed_html, composer_seed_html_from_segs, create_conversation,
-    create_role, delete_conversation, delete_role, install_skill,
+    activate_role, attachment_from_file_data, attachment_from_path, ce_clear, ce_clear_now,
+    ce_focus_end, ce_insert_chip, ce_insert_text, ce_restore_take, ce_set_html, ce_set_html_wait,
+    ce_take, chip_html, compose_user_payload, composer_seed_html, composer_seed_html_from_segs,
+    create_conversation, create_role, delete_conversation, delete_role, install_skill,
     list_chat_models_from_credentials, list_conversations, load_agent_run_detail,
     load_conversation_messages, load_equipped_skills, load_installed_skills, load_roles,
     load_skill_market, parse_user_message_segments, pending_has_path, pending_remove_ids,
     probe_v1_models_endpoint, run_chat_turn, toggle_skill_equip, uninstall_installed_skill,
-    update_conversation_title, update_role, ChatMarkdownBody, ChatPendingAttachment,
-    ChatThinkingHydrator, ChatThinkingPanel, ChatUserSeg, ComposerBridgeEvent, StepPhase,
-    ThinkingStatus, ToolStatus, TraceFileOpen, UiAgentThinking, UiChatMessage, UiThinkingStep,
-    UiThinkingTool, COMPOSER_ROOT_EDIT, COMPOSER_ROOT_MAIN, INSTALL_BRIDGE_JS,
+    update_conversation_title, update_role, usage_breakdown, ChatMarkdownBody,
+    ChatPendingAttachment, ChatThinkingHydrator, ChatThinkingPanel, ChatUserSeg,
+    ComposerBridgeEvent, StepPhase, ThinkingStatus, ToolStatus, TraceFileOpen, UiAgentThinking,
+    UiChatMessage, UiThinkingStep, UiThinkingTool, UiUsageRow, COMPOSER_ROOT_EDIT,
+    COMPOSER_ROOT_MAIN, INSTALL_BRIDGE_JS,
 };
-#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-use crate::chat::attachment_from_terminal_selection;
 use crate::custom_chat_models::CustomChatModelPref;
 use crate::persona;
+use crate::shell::checkpoints_bridge;
 use crate::shell::style::{
     AGENT_CARD, AGENT_CARD_ACTIVE, AGENT_CARD_IDLE, AGENT_DETAIL_BACKDROP,
     AGENT_DETAIL_BLOCK_TITLE, AGENT_DETAIL_BODY, AGENT_DETAIL_CLOSE, AGENT_DETAIL_COPY,
@@ -57,71 +58,63 @@ use crate::shell::style::{
     AGENT_DETAIL_SKEL_BODY, AGENT_DETAIL_SKEL_CHIP, AGENT_DETAIL_SKEL_LINE,
     AGENT_DETAIL_SKEL_LINE_SHORT, AGENT_DETAIL_SKEL_META, AGENT_DETAIL_SKEL_WRAP,
     AGENT_DETAIL_STEP, AGENT_DETAIL_STEP_HEAD, AGENT_DETAIL_SUBTITLE, AGENT_DETAIL_TIMING,
-    AGENT_DETAIL_TITLE, AGENT_DETAIL_TOOL, API_MODAL, API_MODAL_ACTIONS, API_MODAL_BACKDROP, API_MODAL_DESC, API_MODAL_FIELD, API_MODAL_HELP, API_MODAL_INPUT, API_MODAL_TITLE, CENTER, CENTER_HIDDEN, CENTER_SHUTTING, CHAT,
-    CHAT_AGENT_MODE_BTN, CHAT_AGENT_MODE_BTN_ICON, CHAT_AGENT_MODE_BTN_LABEL, CHAT_AGENT_MODE_OPT,
-    CHAT_AGENT_MODE_OPT_CHECK, CHAT_AGENT_MODE_OPT_ICON, CHAT_AGENT_MODE_OPT_LABEL,
-    CHAT_AGENT_MODE_SHEET, CHAT_AI_ACTIONS, CHAT_AI_ACTION_BTN, CHAT_AI_ACTION_ICON,
-    CHAT_AI_ACTION_TEXT, CHAT_AI_STACK, CHAT_BODY, CHAT_BUBBLE, CHAT_BUBBLE_AI, CHAT_BUBBLE_EDIT,
-    CHAT_BUBBLE_EDIT_ACTIONS, CHAT_BUBBLE_EDIT_SEND, CHAT_BUBBLE_EDIT_UPLOAD, CHAT_BUBBLE_USER,
-    CHAT_BUBBLE_USER_EDITING, CHAT_BUBBLE_USER_TEXT, CHAT_COMPOSER_CE, CHAT_COMPOSER_STACK,
-    CHAT_COMPOSER_TOOLBAR, CHAT_FILE_INPUT, CHAT_HEADER, CHAT_HEADER_ICON, CHAT_HIDDEN,
-    CHAT_HISTORY_CREATE, CHAT_HISTORY_CREATE_ICON, CHAT_HISTORY_EDIT_ACTION,
+    AGENT_DETAIL_TITLE, AGENT_DETAIL_TOOL, API_MODAL, API_MODAL_ACTIONS, API_MODAL_BACKDROP,
+    API_MODAL_DESC, API_MODAL_FIELD, API_MODAL_HELP, API_MODAL_INPUT, API_MODAL_TITLE, CENTER,
+    CENTER_HIDDEN, CENTER_SHUTTING, CHAT, CHAT_AGENT_MODE_BTN, CHAT_AGENT_MODE_BTN_ICON,
+    CHAT_AGENT_MODE_BTN_LABEL, CHAT_AGENT_MODE_OPT, CHAT_AGENT_MODE_OPT_CHECK,
+    CHAT_AGENT_MODE_OPT_ICON, CHAT_AGENT_MODE_OPT_LABEL, CHAT_AGENT_MODE_SHEET, CHAT_AI_ACTIONS,
+    CHAT_AI_ACTION_BTN, CHAT_AI_ACTION_ICON, CHAT_AI_ACTION_TEXT, CHAT_AI_META, CHAT_AI_META_GROUP,
+    CHAT_AI_META_PANEL, CHAT_AI_META_ROW, CHAT_AI_STACK, CHAT_BODY, CHAT_BUBBLE, CHAT_BUBBLE_AI,
+    CHAT_BUBBLE_EDIT, CHAT_BUBBLE_EDIT_ACTIONS, CHAT_BUBBLE_EDIT_SEND, CHAT_BUBBLE_EDIT_UPLOAD,
+    CHAT_BUBBLE_USER, CHAT_BUBBLE_USER_EDITING, CHAT_BUBBLE_USER_TEXT, CHAT_COMPOSER_CE,
+    CHAT_COMPOSER_STACK, CHAT_COMPOSER_TOOLBAR, CHAT_FILE_INPUT, CHAT_HEADER, CHAT_HEADER_ICON,
+    CHAT_HIDDEN, CHAT_HISTORY_CREATE, CHAT_HISTORY_CREATE_ICON, CHAT_HISTORY_EDIT_ACTION,
     CHAT_HISTORY_EDIT_ACTIONS, CHAT_HISTORY_EDIT_WRAP, CHAT_HISTORY_ERROR, CHAT_HISTORY_ITEM,
     CHAT_HISTORY_ITEM_BODY, CHAT_HISTORY_ITEM_PREVIEW, CHAT_HISTORY_ITEM_PREVIEW_ROW,
     CHAT_HISTORY_ITEM_RUNNING, CHAT_HISTORY_PANEL, CHAT_HISTORY_RAIL_ICON, CHAT_HISTORY_RESIZER,
     CHAT_HISTORY_ROW, CHAT_HISTORY_TITLE_INPUT, CHAT_INPUT_SHELL, CHAT_INPUT_WRAP,
     CHAT_JUMP_BOTTOM, CHAT_JUMP_HOST, CHAT_MAIN, CHAT_MESSAGE, CHAT_MESSAGE_AI, CHAT_MESSAGE_USER,
     CHAT_MODE_SHEET, CHAT_MODE_SHEET_BACKDROP, CHAT_MODE_TRIGGER, CHAT_MODE_TRIGGER_CHEVRON,
-    CHAT_MODE_TRIGGER_LABEL, CHAT_MODE_WRAP, CHAT_NAV, CHAT_NAV_DOT, CHAT_RESIZER, CHAT_SEND_BTN,
-    CHAT_SEND_ICON, CHAT_SEND_PAUSE, CHAT_SEND_READY, CHAT_SHEET_CHECK, CHAT_SHEET_CUSTOM,
-    CHAT_SHEET_CUSTOM_ACTIONS, CHAT_SHEET_CUSTOM_ICON_BTN, CHAT_SHEET_CUSTOM_INPUT,
-    CHAT_SHEET_CUSTOM_KEY, CHAT_SHEET_EDIT, CHAT_SHEET_EDIT_ACTIONS, CHAT_SHEET_EDIT_CANCEL,
-    CHAT_SHEET_EDIT_PANEL, CHAT_SHEET_EDIT_SAVE, CHAT_SHEET_GROUP, CHAT_SHEET_GROUP_BODY,
-    CHAT_SHEET_GROUP_CHEVRON, CHAT_SHEET_GROUP_COUNT, CHAT_SHEET_GROUP_HEAD,
-    CHAT_SHEET_GROUP_TITLE, CHAT_SHEET_NET_DOT, CHAT_SHEET_OPT, CHAT_SHEET_OPT_MAIN,
-    CHAT_SHEET_OPT_ROW, CHAT_SHEET_SPIN, CHAT_SHEET_SUB, CHAT_SHEET_TITLE, CHAT_SHEET_TITLE_ROW,
-    CHAT_THREAD, CHAT_THREAD_PANE, CHAT_TOOLBAR_PILL, CHAT_USER_ACTIONS,
+    CHAT_MODE_TRIGGER_LABEL, CHAT_MODE_WRAP, CHAT_NAV, CHAT_NAV_DOT, CHAT_NEW_TASK_HINT,
+    CHAT_NEW_TASK_HINT_HOST, CHAT_NEW_TASK_HINT_LATER, CHAT_NEW_TASK_HINT_NEW,
+    CHAT_NEW_TASK_HINT_TEXT, CHAT_RESIZER, CHAT_SEND_BTN, CHAT_SEND_ICON, CHAT_SEND_PAUSE,
+    CHAT_SEND_READY, CHAT_SHEET_CHECK, CHAT_SHEET_CUSTOM, CHAT_SHEET_CUSTOM_ACTIONS,
+    CHAT_SHEET_PILL_BTN, CHAT_SHEET_CUSTOM_INPUT, CHAT_SHEET_CUSTOM_KEY, CHAT_SHEET_EDIT,
+    CHAT_SHEET_EDIT_ACTIONS, CHAT_SHEET_EDIT_CANCEL, CHAT_SHEET_EDIT_PANEL, CHAT_SHEET_EDIT_SAVE,
+    CHAT_SHEET_GROUP, CHAT_SHEET_GROUP_BODY, CHAT_SHEET_GROUP_CHEVRON, CHAT_SHEET_GROUP_COUNT,
+    CHAT_SHEET_GROUP_PROBE,
+    CHAT_SHEET_GROUP_HEAD, CHAT_SHEET_GROUP_TITLE, CHAT_SHEET_NET_DOT, CHAT_SHEET_OPT,
+    CHAT_SHEET_OPT_MAIN, CHAT_SHEET_OPT_ROW, CHAT_SHEET_SPIN, CHAT_SHEET_SUB, CHAT_SHEET_TITLE,
+    CHAT_SHEET_TITLE_ROW, CHAT_SUBTASK_CHECK, CHAT_SUBTASK_IDX, CHAT_SUBTASK_PANEL,
+    CHAT_SUBTASK_PANEL_COUNT, CHAT_SUBTASK_PANEL_HEAD, CHAT_SUBTASK_PANEL_HOST,
+    CHAT_SUBTASK_PANEL_TITLE, CHAT_SUBTASK_ROW, CHAT_SUBTASK_ROW_DONE, CHAT_SUBTASK_ROW_FAILED,
+    CHAT_SUBTASK_ROW_PENDING, CHAT_SUBTASK_ROW_RUNNING, CHAT_SUBTASK_ITEM_TEXT, CHAT_THREAD, CHAT_THREAD_PANE, CHAT_TOOLBAR_PILL, CHAT_USER_ACTIONS,
     CHAT_USER_STACK, CHAT_WORKSPACE, CONSOLE_ROOT, CTX_BACKDROP, CTX_ITEM, CTX_ITEM_DANGER,
     CTX_MENU, DELETE_ROLE_MODAL_BACKDROP, FS_CTX_SEP, INSTALLED_BTN, INSTALLED_BTN_LEARN,
     INSTALLED_BTN_ON, INSTALLED_BTN_REMOVE, INSTALLED_EMPTY_ICON, MAIN_BODY, PERSONA_PROMPT_CARD,
     PERSONA_PROMPT_HEADER, PERSONA_PROMPT_ICON, PERSONA_PROMPT_TITLE, PERSONA_TEXTAREA,
     ROLE_ACTIONS, ROLE_AVATAR, ROLE_AVATAR_IMG, ROLE_BTN, ROLE_BTN_ICON, ROLE_BTN_SECONDARY,
-    ROLE_DIVIDER, ROLE_HEADER, ROLE_HEADING, ROLE_HEADING_TEXT,
-    ROLE_NAME_INPUT, ROLE_PANEL, ROLE_SUBTITLE, SETTINGS_SAVED, SIDEBAR, SIDEBAR_HIDDEN,
-    SIDEBAR_SCROLL, SIDEBAR_SHUTTING, SKILLS, SKILLS_ACTION, SKILLS_ACTIONS, SKILLS_BADGE,
-    SKILLS_BANNER, SKILLS_BODY, SKILLS_DESC, SKILLS_DETAIL, SKILLS_DETAIL_ACTIONS,
-    SKILLS_DETAIL_DESC, SKILLS_DETAIL_EMPTY, SKILLS_DETAIL_EMPTY_H3, SKILLS_DETAIL_EMPTY_P,
-    SKILLS_DETAIL_H2, SKILLS_DETAIL_HEAD, SKILLS_DETAIL_ICON, SKILLS_DETAIL_PANE,
-    SKILLS_DETAIL_SLUG, SKILLS_DETAIL_TITLES, SKILLS_EMPTY, SKILLS_HEADER, SKILLS_HOT, SKILLS_ICON,
-    SKILLS_LIST, SKILLS_META, SKILLS_ROW, SKILLS_SEARCH, SKILLS_SEARCH_ICON, SKILLS_SEARCH_INPUT,
-    SKILLS_SKEL_DESC, SKILLS_SKEL_TITLE, SKILLS_STATE, SKILLS_STATIONS, SKILLS_STATION_BTN,
-    SKILLS_TITLE, SKILLS_TOGGLE, SKILLS_TOGGLE_BTN, SKILL_CARD_ICON, SKILL_INSTALLED_BTN,
-    SKILL_INSTALL_BTN, SKILL_MARKET_META, SKILL_SOURCE, TERMINAL_PANEL_HOST, WEB_TITLEBAR_FLOATING,
+    ROLE_DIVIDER, ROLE_HEADER, ROLE_HEADING, ROLE_HEADING_TEXT, ROLE_NAME_INPUT, ROLE_PANEL,
+    ROLE_SUBTITLE, SETTINGS_SAVED, SIDEBAR, SIDEBAR_HIDDEN, SIDEBAR_SCROLL, SIDEBAR_SHUTTING,
+    SKILLS, SKILLS_ACTION, SKILLS_ACTIONS, SKILLS_BADGE, SKILLS_BANNER, SKILLS_BODY, SKILLS_DESC,
+    SKILLS_DETAIL, SKILLS_DETAIL_ACTIONS, SKILLS_DETAIL_DESC, SKILLS_DETAIL_EMPTY,
+    SKILLS_DETAIL_EMPTY_H3, SKILLS_DETAIL_EMPTY_P, SKILLS_DETAIL_H2, SKILLS_DETAIL_HEAD,
+    SKILLS_DETAIL_ICON, SKILLS_DETAIL_PANE, SKILLS_DETAIL_SLUG, SKILLS_DETAIL_TITLES, SKILLS_EMPTY,
+    SKILLS_HEADER, SKILLS_HOT, SKILLS_ICON, SKILLS_LIST, SKILLS_META, SKILLS_ROW, SKILLS_SEARCH,
+    SKILLS_SEARCH_ICON, SKILLS_SEARCH_INPUT, SKILLS_SKEL_DESC, SKILLS_SKEL_TITLE, SKILLS_STATE,
+    SKILLS_STATIONS, SKILLS_STATION_BTN, SKILLS_TITLE, SKILLS_TOGGLE, SKILLS_TOGGLE_BTN,
+    SKILL_CARD_ICON, SKILL_INSTALLED_BTN, SKILL_INSTALL_BTN, SKILL_MARKET_META, SKILL_SOURCE,
+    TERMINAL_PANEL_HOST, WEB_TITLEBAR_FLOATING,
 };
 
 // Web 专属标题栏/终端常量（native 版在 desktop/chrome.rs 与 desktop/terminal.rs）。
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 use crate::shell::style::{
-    API_MODAL_CANCEL,
-    API_MODAL_SUBMIT,
-    AUTH_LABEL,
-    TERMINAL_PANEL,
-    TERMINAL_TOOLBAR,
-    TERMINAL_TOOLBAR_ACTIONS,
-    TERMINAL_TOOLBAR_BTN,
-    TERMINAL_TOOLBAR_TITLE,
-    TERMINAL_UNAVAILABLE,
-    TERMINAL_UNAVAILABLE_HINT,
-    WEB_TITLEBAR,
-    WEB_TITLEBAR_ACTIONS,
-    WEB_TITLEBAR_ACTIONS_END,
-    WEB_TITLEBAR_BTN,
-    WEB_TITLEBAR_DOCK,
-    WEB_TITLEBAR_ICON,
-    WEB_TITLEBAR_REVEAL,
-    WEB_TITLEBAR_SPACER,
-    WEB_TITLEBAR_SWITCH_ICON_OUTSIDE,
-    WEB_TITLEBAR_SWITCH_WRAP,
+    API_MODAL_CANCEL, API_MODAL_SUBMIT, AUTH_LABEL, TERMINAL_PANEL, TERMINAL_TOOLBAR,
+    TERMINAL_TOOLBAR_ACTIONS, TERMINAL_TOOLBAR_BTN, TERMINAL_TOOLBAR_TITLE, TERMINAL_UNAVAILABLE,
+    TERMINAL_UNAVAILABLE_HINT, WEB_TITLEBAR, WEB_TITLEBAR_ACTIONS, WEB_TITLEBAR_ACTIONS_END,
+    WEB_TITLEBAR_BTN, WEB_TITLEBAR_DOCK, WEB_TITLEBAR_ICON, WEB_TITLEBAR_REVEAL,
+    WEB_TITLEBAR_SPACER, WEB_TITLEBAR_SWITCH_ICON_OUTSIDE, WEB_TITLEBAR_SWITCH_WRAP,
 };
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 use crate::web::llm_config;
@@ -130,7 +123,7 @@ use crate::web::password_field::{AcPasswordInput, PasswordFieldStyle};
 use protocol::{
     AgentRunDetailDto, ChatMessageDto, ChatTurnRequest, ConversationSummaryDto, InstalledSkillDto,
     LlmApiProvider, LlmCredentialDto, RoleCreateRequest, RoleDto, RoleUpdateRequest,
-    SkillMarketItemDto, SkillRegistryDto, SseEvent, StoredChatMessageDto,
+    SkillMarketItemDto, SkillRegistryDto, SseEvent, StoredChatMessageDto, SubtaskStatus,
     DEFAULT_CHAT_MAX_AGENT_STEPS,
 };
 
@@ -508,6 +501,22 @@ async fn probe_chat_models_network(models: &[ChatModelEntry]) -> HashMap<String,
         out.insert(m.id.clone(), ok);
     }
     out
+}
+
+/// 只探测某个供应商（凭证）的网络，返回该供应商下模型的 `model_id → ok`。
+async fn probe_chat_group_network(
+    cred_id: &str,
+    models: &[ChatModelEntry],
+) -> HashMap<String, bool> {
+    let creds = load_llm_probe_credentials().await;
+    let mut ok = false;
+    for (cid, base, key) in &creds {
+        if cid == cred_id {
+            ok = !base.trim().is_empty() && probe_v1_models_endpoint(base, key).await;
+            break;
+        }
+    }
+    models.iter().map(|m| (m.id.clone(), ok)).collect()
 }
 
 fn persist_custom_from_models(models: &[ChatModelEntry]) {
@@ -1243,11 +1252,7 @@ impl CenterTab {
     fn file_html_preview(path: String) -> Self {
         let name = super::files::fs_file_title(&path);
         let id = format!("file-html-preview:{path}");
-        Self::new(
-            id,
-            format!("预览 · {name}"),
-            CenterTabKind::FileHtmlPreview { path },
-        )
+        Self::new(id, name, CenterTabKind::FileHtmlPreview { path })
     }
 
     fn file_pdf_preview(path: String) -> Self {
@@ -1345,6 +1350,25 @@ fn center_tab_is_file_content(kind: &CenterTabKind) -> bool {
             | CenterTabKind::FileStlPreview { .. }
             | CenterTabKind::FileOfficePreview { .. }
     )
+}
+
+/// 中间栏已打开的文件路径（去重，保持标签顺序）。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+fn center_open_file_paths(tabs: &[CenterTab]) -> Vec<String> {
+    let mut paths = Vec::new();
+    for tab in tabs {
+        if !center_tab_is_file_content(&tab.kind) {
+            continue;
+        }
+        let Some(path) = center_tab_display_path(&tab.kind) else {
+            continue;
+        };
+        let path = path.to_string();
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths
 }
 
 /// 单击打开文件：已打开则聚焦；否则复用「未修改的预览标签」；再否则新建预览标签。
@@ -1957,6 +1981,9 @@ const CHAT_JUMP_BOTTOM_HIDE_PX: f64 = 80.0;
 /// 若用显示阈值，`onscroll` 里再 stick 会把小幅上滑立刻拽回，导致「上翻不动」。
 const CHAT_FOLLOW_BREAK_PX: f64 = 8.0;
 
+/// 轮数到这个量级就该提醒开新任务：上下文越长，模型越容易翻旧账、答得越散。
+const CHAT_NEW_TASK_HINT_TURNS: usize = 50;
+
 /// 侧栏默认宽度（像素），与 `main.css` 中 `.ac-sidebar` 一致。
 const AC_SIDEBAR_DEFAULT_WIDTH_PX: f64 = 280.0;
 /// 侧栏拖曳最小宽度（默认的约 2/3）；不再因拖窄而自动完全收起。
@@ -2324,6 +2351,26 @@ fn chat_nav_msg_idxs(msgs: &[UiChatMessage]) -> Vec<usize> {
     all.into_iter().skip(skip).collect()
 }
 
+/// 该在聊天栏上方提醒开新任务吗？返回 `Some(当前轮数)` 表示要提醒。
+///
+/// 「稍后」按会话 id 记，所以换一个长会话会重新提醒，同一个会话不会反复骚扰。
+fn new_task_hint_turns(
+    chat_messages: Signal<Vec<UiChatMessage>>,
+    active_conversation_id: Signal<String>,
+    dismissed: Signal<Option<String>>,
+) -> Option<usize> {
+    let turns = {
+        let msgs = chat_messages.read();
+        checkpoints_bridge::user_turn_count(&msgs, msgs.len())
+    };
+    if turns < CHAT_NEW_TASK_HINT_TURNS {
+        return None;
+    }
+    let dismissed_here =
+        dismissed.read().as_deref() == Some(active_conversation_id.read().as_str());
+    (!dismissed_here).then_some(turns)
+}
+
 /// 定位到某条历史提问：滚动聊天列表，使其贴到视口顶部附近。
 fn scroll_chat_thread_to_msg(msg_idx: usize) {
     #[cfg(not(target_arch = "wasm32"))]
@@ -2510,6 +2557,29 @@ fn chat_jump_bottom_listen_js() -> String {
         break_px = CHAT_FOLLOW_BREAK_PX,
         id = AC_CHAT_THREAD_DOM_ID,
     )
+}
+
+/// 为本轮请求准备终端快照。
+///
+/// 只要终端面板开着且有输出就附带，**不再用关键词猜用户意图**：
+/// 快照只在模型真的调用 `read_terminal_error` 时才进入上下文，
+/// 提前过滤不会省任何上下文，只会让「查看控制台报错」「看看终端输出」
+/// 这类没命中词表的说法拿不到数据（工具被调用时只能回一句不可用）。
+///
+/// Ask 模式不跑工具循环，没有消费方，直接不附带。
+fn terminal_snapshot_for_turn(mode: ChatAgentMode) -> Option<String> {
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    {
+        if matches!(mode, ChatAgentMode::Ask) {
+            return None;
+        }
+        crate::desktop::terminal::read_active_terminal_tail()
+    }
+    #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+    {
+        let _ = mode;
+        None
+    }
 }
 
 #[cfg(test)]
@@ -2748,6 +2818,68 @@ fn visible_conversation_title(title: &str) -> Option<String> {
     }
 }
 
+/// 分叉窗口标题：优先沿用父会话名，无名时退回「回撤 + 那条消息的首行」。
+fn fork_conversation_title(parent_title: Option<&str>, message: &str) -> String {
+    if let Some(title) = parent_title.and_then(visible_conversation_title) {
+        return format!("{title} · 回撤");
+    }
+    let line = message
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let short: String = line.chars().take(20).collect();
+    if short.is_empty() {
+        "回撤分支".to_string()
+    } else {
+        format!("回撤 · {short}")
+    }
+}
+
+/// 回撤到这条用户消息之前：新建分叉窗口承接后续对话，本窗口的历史和文件都不动。
+///
+/// 开窗口必须留在同步的事件回调里（新窗口挂当前窗口的上下文），真正改文件的
+/// 还原再丢给异步任务；同时先落一份「回撤前」快照，让回撤本身也能被回撤。
+fn revert_to_before_message(
+    msgs: &[UiChatMessage],
+    msg_idx: usize,
+    conversation_id: String,
+    parent_title: Option<&str>,
+    title_hint: &str,
+    toast: super::toast::ToastCtx,
+) {
+    let ordinal = checkpoints_bridge::user_turn_ordinal(msgs, msg_idx);
+    if !checkpoints_bridge::has_snapshot(&conversation_id, ordinal) {
+        toast.warning("这条消息之前还没有工作区快照，无法回撤。");
+        return;
+    }
+    let fork_id = checkpoints_bridge::new_fork_conversation_id();
+    checkpoints_bridge::save_fork_prefix(
+        &conversation_id,
+        ordinal,
+        &fork_id,
+        &fork_conversation_title(parent_title, title_hint),
+        msgs,
+        msg_idx,
+    );
+    checkpoints_bridge::open_fork_window(fork_id.clone());
+    spawn(async move {
+        match checkpoints_bridge::revert_to(conversation_id, ordinal, fork_id).await {
+            Ok(report) => {
+                let mut msg = format!(
+                    "已回撤到这条消息之前：恢复 {} 个文件，清理 {} 个新增文件。",
+                    report.written, report.deleted
+                );
+                if report.skipped > 0 {
+                    msg.push_str(&format!("另有 {} 个文件不在快照范围内。", report.skipped));
+                }
+                toast.success(msg);
+            }
+            Err(e) => toast.error(e),
+        }
+    });
+}
+
 /// 会话历史右键菜单：目标会话 + 视口坐标（`position: fixed`，绕过面板 overflow）。
 #[derive(Clone, PartialEq)]
 struct ChatHistoryCtxMenu {
@@ -2800,9 +2932,13 @@ fn spawn_delete_conversation_and_refresh(
                                 } else {
                                     active_conversation_id.set(first.id.clone());
                                     chat_busy.set(true);
-                                    match load_conversation_messages(first.id, 200).await {
+                                    match load_conversation_messages(first.id.clone(), 200).await {
                                         Ok(messages) => {
-                                            chat_messages.set(stored_messages_to_ui(messages));
+                                            chat_messages.set(stored_messages_to_ui(
+                                                checkpoints_bridge::with_fork_prefix(
+                                                    &first.id, messages,
+                                                ),
+                                            ));
                                             chat_scroll_bottom_request += 1;
                                         }
                                         Err(_) => chat_messages.set(welcome_chat_messages()),
@@ -2811,9 +2947,13 @@ fn spawn_delete_conversation_and_refresh(
                             } else {
                                 active_conversation_id.set(first.id.clone());
                                 chat_busy.set(false);
-                                match load_conversation_messages(first.id, 200).await {
+                                match load_conversation_messages(first.id.clone(), 200).await {
                                     Ok(messages) => {
-                                        chat_messages.set(stored_messages_to_ui(messages));
+                                        chat_messages.set(stored_messages_to_ui(
+                                            checkpoints_bridge::with_fork_prefix(
+                                                &first.id, messages,
+                                            ),
+                                        ));
                                         chat_scroll_bottom_request += 1;
                                     }
                                     Err(_) => chat_messages.set(welcome_chat_messages()),
@@ -2864,6 +3004,26 @@ fn format_stored_duration_ms(duration_ms: Option<i64>) -> String {
     }
 }
 
+/// token 数量：一万以内写千分位全量，以上折成 `12.3k`。
+fn format_token_count(tokens: i64) -> String {
+    if tokens < 0 {
+        return "—".to_string();
+    }
+    if tokens < 10_000 {
+        let digits = tokens.to_string();
+        let mut out = String::with_capacity(digits.len() + 4);
+        for (i, ch) in digits.chars().enumerate() {
+            if i > 0 && (digits.len() - i) % 3 == 0 {
+                out.push(',');
+            }
+            out.push(ch);
+        }
+        out
+    } else {
+        format!("{:.1}k", tokens as f64 / 1000.0)
+    }
+}
+
 fn format_step_timing_breakdown(
     duration_ms: Option<i64>,
     cpu_ms: Option<i64>,
@@ -2892,6 +3052,7 @@ fn upsert_thinking_step_index(thinking: &mut UiAgentThinking, index: usize) -> u
         model_text: String::new(),
         tools: Vec::new(),
         duration_ms: None,
+        usage: None,
     });
     thinking.steps.len() - 1
 }
@@ -2952,6 +3113,57 @@ fn write_conversation_messages(
     cache.write().insert(cid.to_string(), msgs.clone());
     if cid == active_id {
         chat_messages.set(msgs);
+    }
+}
+
+/// 开一个新任务：先把当前会话的消息存回缓存，再建会话并把聊天状态复位。
+///
+/// 顶栏 `+` 与聊天栏的长会话提示条都走这里，两条入口的行为不会漂移。
+#[allow(clippy::too_many_arguments)]
+fn open_new_task(
+    mut active_conversation_id: Signal<String>,
+    mut conversations: Signal<Vec<ConversationSummaryDto>>,
+    mut chat_messages: Signal<Vec<UiChatMessage>>,
+    chat_messages_cache: Signal<HashMap<String, Vec<UiChatMessage>>>,
+    mut chat_busy: Signal<bool>,
+    mut chat_title_editing: Signal<bool>,
+    mut chat_title_editing_id: Signal<Option<String>>,
+    mut chat_title_draft: Signal<String>,
+    mut chat_history_error: Signal<Option<String>>,
+) {
+    stash_conversation_messages(
+        &active_conversation_id(),
+        chat_messages(),
+        chat_messages_cache,
+    );
+    spawn(async move {
+        match create_conversation().await {
+            Ok(conversation) => {
+                let id = conversation.id.clone();
+                let mut list = conversations();
+                list.retain(|item| item.id != id);
+                list.insert(0, conversation);
+                conversations.set(list);
+                active_conversation_id.set(id);
+                chat_messages.set(welcome_chat_messages());
+                chat_busy.set(false);
+                chat_title_editing.set(false);
+                chat_title_editing_id.set(None);
+                chat_title_draft.set(String::new());
+                chat_history_error.set(None);
+            }
+            Err(e) => chat_history_error.set(Some(e.to_string())),
+        }
+    });
+}
+
+/// 子任务行状态 → 样式：执行中高亮，已完成划掉并变灰。
+fn subtask_row_class(status: SubtaskStatus) -> &'static str {
+    match status {
+        SubtaskStatus::Pending => CHAT_SUBTASK_ROW_PENDING,
+        SubtaskStatus::Running => CHAT_SUBTASK_ROW_RUNNING,
+        SubtaskStatus::Done => CHAT_SUBTASK_ROW_DONE,
+        SubtaskStatus::Failed => CHAT_SUBTASK_ROW_FAILED,
     }
 }
 
@@ -3056,6 +3268,7 @@ fn apply_chat_sse_event(
             index,
             model_output,
             duration_ms,
+            usage,
             ..
         } => {
             with_assistant_at(msgs, assistant_idx, |_, thinking| {
@@ -3066,6 +3279,8 @@ fn apply_chat_sse_event(
                 }
                 step.phase = StepPhase::Done;
                 step.duration_ms = duration_ms;
+                // 覆盖而非累加：一步就是一次上游调用，重复广播同一 step 不能把用量翻倍。
+                step.usage = usage;
             });
         }
         SseEvent::AgentFinalizing => {
@@ -3122,6 +3337,39 @@ fn apply_chat_sse_event(
                     }
                 }
             });
+        }
+        // 心跳只用于判活，界面无需任何反馈。
+        SseEvent::Heartbeat => {}
+        // 子任务进度不进消息气泡，统一由输入框上方的面板消费。
+        SseEvent::SubtaskPlan { .. } | SseEvent::SubtaskUpdate { .. } => {}
+        // 运行生命周期事件：取消/拒绝直接落成用户可见的提示，其余不进气泡。
+        SseEvent::RunStarted { .. } => {}
+        SseEvent::RunCancelled { reason, .. } => {
+            let msg = if reason.trim().is_empty() {
+                "本轮已取消".to_string()
+            } else {
+                format!("本轮已取消：{reason}")
+            };
+            with_assistant_at(msgs, assistant_idx, |_, thinking| {
+                thinking.status = ThinkingStatus::Done;
+                thinking.expanded = true;
+            });
+            if err_text.is_none() {
+                *err_text = Some(msg);
+            }
+        }
+        SseEvent::TurnRejected { reason, detail, .. } => {
+            let msg = if detail.trim().is_empty() {
+                format!("本轮未被受理：{reason}")
+            } else {
+                format!("{reason}：{detail}")
+            };
+            with_assistant_at(msgs, assistant_idx, |_, thinking| {
+                thinking.status = ThinkingStatus::Error;
+            });
+            if err_text.is_none() {
+                *err_text = Some(msg);
+            }
         }
         SseEvent::Done => {}
     }
@@ -3189,6 +3437,73 @@ fn build_agent_run_full_text(detail: &AgentRunDetailDto) -> String {
     }
 
     out
+}
+
+/// 助手回复下方的用量行：常显总 token 与耗时，悬浮/聚焦展开输入、输出明细。
+///
+/// 数字全部来自上游 API 的 `usage`（由核心原样回传）；核心没回就没有这一行，
+/// 不按字符数估算 token。
+#[component]
+fn ChatTurnMeta(usage: Option<protocol::TokenUsageDto>) -> Element {
+    let total_tokens = usage
+        .map(|u| u.input_tokens + u.output_tokens)
+        .filter(|t| *t > 0);
+    let Some(tokens) = total_tokens else {
+        return rsx! {};
+    };
+    let (input_rows, output_rows) = match usage {
+        Some(u) => usage_breakdown(&u),
+        None => (Vec::new(), Vec::new()),
+    };
+    let input_total_text = usage.map(|u| format_token_count(u.input_tokens));
+    let output_total_text = usage.map(|u| format_token_count(u.output_tokens));
+    let aria_label = match (&input_total_text, &output_total_text) {
+        (Some(input), Some(output)) => {
+            format!("本轮用量：输入 {input} token，输出 {output} token")
+        }
+        _ => format!("本轮用量：{} tokens", format_token_count(tokens)),
+    };
+    rsx! {
+        div {
+            class: CHAT_AI_META,
+            role: "note",
+            tabindex: "0",
+            aria_label,
+            span { class: "whitespace-nowrap", "{format_token_count(tokens)} tokens" }
+            if !input_rows.is_empty() || !output_rows.is_empty() {
+                div { class: CHAT_AI_META_PANEL,
+                    if !input_rows.is_empty() {
+                        p { class: CHAT_AI_META_GROUP, "输入 {input_total_text.clone().unwrap_or_default()}" }
+                        for row in input_rows {
+                            ChatUsageRow { row }
+                        }
+                    }
+                    if !output_rows.is_empty() {
+                        p { class: CHAT_AI_META_GROUP, "输出 {output_total_text.clone().unwrap_or_default()}" }
+                        for row in output_rows {
+                            ChatUsageRow { row }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 用量明细的一行：组成名、token 数、占该方向总量的百分比。
+#[component]
+fn ChatUsageRow(row: UiUsageRow) -> Element {
+    let percent = row
+        .percent()
+        .map(|p| format!("{p:.0}%"))
+        .unwrap_or_else(|| "—".to_string());
+    rsx! {
+        div { class: CHAT_AI_META_ROW,
+            span { "{row.label}" }
+            span { class: "text-secondary-1", "{format_token_count(row.tokens)}" }
+            span { class: "w-[3.2rem] text-right", "{percent}" }
+        }
+    }
 }
 
 /// 单 contenteditable：文字与 chip 在 DOM 内混排；按键不写正文 signal。
@@ -3637,6 +3952,75 @@ pub fn Console(
         center_tabs.with_mut(|tabs| center_pin_dirty_tabs(tabs, &dirty));
     });
     let fs_just_written = use_signal(HashSet::<String>::new);
+    // 预览面板的重建计数：桌面端轮询到磁盘变化时自增；Web 端读不到本机文件，此表恒空。
+    let fs_revisions = use_signal(HashMap::<String, u64>::new);
+
+    // 桌面端：轮询已打开的文件，磁盘一变就自动刷新内容。有未保存修改的只更新指纹，不覆盖草稿。
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    {
+        // 已打开文件的磁盘指纹，同步逻辑见 files::fs_sync_open_files。
+        let mut fs_open_stamps = use_signal(|| HashMap::<String, super::files::FsFileStamp>::new());
+        // Signal 是 Copy：这里另存一个可变句柄，Web 端就不会抱怨多余的 mut。
+        let mut fs_revisions = fs_revisions;
+        let mut fs_file_poll_tick = use_signal(|| 0_u64);
+        use_hook(|| {
+            spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_millis(
+                        super::files::FS_TREE_POLL_MS,
+                    ))
+                    .await;
+                    fs_file_poll_tick.with_mut(|n| *n = n.wrapping_add(1));
+                }
+            });
+        });
+        use_effect(move || {
+            let _tick = fs_file_poll_tick();
+            let open = center_open_file_paths(&center_tabs.peek());
+            if open.is_empty() {
+                // 没有打开的文件时清掉指纹，重新打开才不会把旧指纹当成「磁盘变了」。
+                if !fs_open_stamps.peek().is_empty() {
+                    fs_open_stamps.with_mut(|stamps| stamps.clear());
+                }
+                return;
+            }
+            // 先只读比对：无变动就不写任何信号，避免每个 tick 无意义重渲。
+            if !super::files::fs_open_files_changed(&open, &fs_open_stamps.peek()) {
+                return;
+            }
+            let changed = {
+                let mut drafts = fs_drafts.write();
+                let mut baselines = fs_baselines.write();
+                let dirty = fs_dirty.peek();
+                let mut errors = fs_load_errors.write();
+                let mut stamps = fs_open_stamps.write();
+                super::files::fs_sync_open_files(
+                    &open,
+                    &mut stamps,
+                    &mut drafts,
+                    &mut baselines,
+                    &dirty,
+                    &mut errors,
+                )
+            };
+            if changed.is_empty() {
+                return;
+            }
+            // 预览面板直接读盘（不经过草稿），靠 key 变化重建才会重读。
+            fs_revisions.with_mut(|revs| {
+                for path in &changed {
+                    let next = revs.get(path).copied().unwrap_or(0).wrapping_add(1);
+                    revs.insert(path.clone(), next);
+                }
+            });
+            if changed
+                .iter()
+                .any(|path| fs_dirty.peek().contains(path.as_str()))
+            {
+                toast.warning("磁盘上的文件已变动，已保留你未保存的修改。");
+            }
+        });
+    }
     let mut terminal_pending_cd = use_signal(|| None::<String>);
     #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
     let mut terminal_pending_run =
@@ -3791,6 +4175,10 @@ pub fn Console(
     let mut chat_turn_gen = use_signal(|| 0_u64);
     let mut chat_live_turns = use_signal(HashMap::<u64, ChatLiveTurn>::new);
     let chat_messages_cache = use_signal(HashMap::<String, Vec<UiChatMessage>>::new);
+    // 长会话「稍后」记的是会话 id：只在这个会话里不再提醒，换会话重新开始提醒。
+    let mut chat_new_task_hint_dismissed = use_signal(|| None::<String>);
+    // 长任务自动拆分出的子任务与进度（贴在输入框上方的小面板）。
+    let mut chat_subtasks = use_signal(Vec::<protocol::SubtaskDto>::new);
     let mut composer_allow_parallel = use_signal(|| false);
     let mut chat_model = use_signal(initial_chat_model);
     let mut chat_attachment_seq = use_signal(|| 1_u64);
@@ -3949,6 +4337,8 @@ pub fn Console(
     // 模型网络探测结果：model_id → 正常；未探测过为缺失（不显示圆点）。
     let mut chat_model_net = use_signal(HashMap::<String, bool>::new);
     let mut chat_model_net_checking = use_signal(|| false);
+    // 正在单独检测的供应商分组 key（`cred:<id>`）。
+    let mut chat_model_group_checking = use_signal(|| None::<String>);
     let mut custom_model_draft = use_signal(String::new);
     let mut adding_custom = use_signal(|| false);
     let mut add_custom_cred = use_signal(String::new);
@@ -4197,17 +4587,23 @@ pub fn Console(
         }
         chat_history_loaded_gate.set(true);
         spawn(async move {
+            // 分叉窗口：先给占位会话在 DB 里建出真实行，侧栏和后续消息才有归属。
+            let seeded_id = match checkpoints_bridge::seeded_conversation_id().as_deref() {
+                Some(placeholder) => checkpoints_bridge::materialize_fork(placeholder).await,
+                None => None,
+            };
             match list_conversations().await {
                 Ok(list) => {
-                    let active_id = list
-                        .first()
-                        .map(|c| c.id.clone())
+                    let active_id = seeded_id
+                        .or_else(|| list.first().map(|c| c.id.clone()))
                         .unwrap_or_else(|| "default".to_string());
                     conversations.set(list);
                     active_conversation_id.set(active_id.clone());
-                    match load_conversation_messages(active_id, 200).await {
+                    match load_conversation_messages(active_id.clone(), 200).await {
                         Ok(messages) => {
-                            chat_messages.set(stored_messages_to_ui(messages));
+                            chat_messages.set(stored_messages_to_ui(
+                                checkpoints_bridge::with_fork_prefix(&active_id, messages),
+                            ));
                             chat_history_error.set(None);
                             chat_scroll_bottom_request += 1;
                         }
@@ -4402,9 +4798,14 @@ pub fn Console(
                 return;
             }
             let turn_mode = chat_agent_mode().to_turn_mode();
+            let turn_agent_mode = chat_agent_mode();
             chat_turn_gen += 1;
             let my_gen = chat_turn_gen();
             let conversation_id = active_conversation_id();
+            // 新回合开始：清掉上一轮的子任务面板。
+            if chat_subtasks.peek().is_empty() == false {
+                chat_subtasks.set(Vec::new());
+            }
             chat_busy.set(true);
             if is_composer {
                 chat_pending.set(Vec::new());
@@ -4489,6 +4890,16 @@ pub fn Console(
                     assistant_idx,
                 },
             );
+            // 本轮动手之前先给工作区留一份快照，回撤按钮按 (会话, 轮次) 找它。
+            let turn_ordinal = checkpoints_bridge::user_turn_ordinal(
+                &chat_messages(),
+                assistant_idx.saturating_sub(1),
+            );
+            checkpoints_bridge::capture_for_turn(
+                conversation_id.clone(),
+                turn_ordinal,
+                send_text.clone(),
+            );
 
             let model_for_turn = chat_model().trim().to_string();
             if model_for_turn.is_empty() {
@@ -4515,6 +4926,8 @@ pub fn Console(
                 }
             }
             let system = persona_prompt();
+            // 终端面板有输出就把快照带上；模型没调用 read_terminal_error 时它不会进上下文。
+            let terminal_scrollback = terminal_snapshot_for_turn(turn_agent_mode);
             let req = ChatTurnRequest {
                 conversation_id: Some(conversation_id.clone()),
                 messages: dto,
@@ -4523,10 +4936,44 @@ pub fn Console(
                 max_agent_steps: Some(DEFAULT_CHAT_MAX_AGENT_STEPS),
                 mode: turn_mode,
                 disable_tools: turn_mode.is_ask(),
+                terminal_scrollback,
+                // 幂等键：同一次用户提交重放时复用同一个 id，服务端据此复用已有 run
+                // 而不是并行起第二轮。UI 目前不自动重试，留空即可。
+                client_turn_id: None,
             };
 
+            // 任务运行期间占住工作区：其他窗口此时点回撤会被挡住，免得边写边覆盖。
+            let _turn_busy = checkpoints_bridge::turn_busy_guard();
+
             let mut err_text: Option<String> = None;
-            let apply_turn_event = |ev: SseEvent, err_text: &mut Option<String>| {
+            let mut apply_turn_event = |ev: SseEvent, err_text: &mut Option<String>| {
+                // 子任务进度只更新输入框上方面板，不进消息列表。
+                match &ev {
+                    SseEvent::SubtaskPlan { tasks } => {
+                        if chat_live_turns.read().contains_key(&my_gen) {
+                            chat_subtasks.set(tasks.clone());
+                        }
+                        return;
+                    }
+                    SseEvent::SubtaskUpdate { index, status } => {
+                        if chat_live_turns.read().contains_key(&my_gen) {
+                            let mut list = chat_subtasks();
+                            let mut changed = false;
+                            for item in list.iter_mut() {
+                                if item.index == *index {
+                                    item.status = *status;
+                                    changed = true;
+                                    break;
+                                }
+                            }
+                            if changed {
+                                chat_subtasks.set(list);
+                            }
+                        }
+                        return;
+                    }
+                    _ => {}
+                }
                 if !chat_live_turns.read().contains_key(&my_gen) {
                     return;
                 }
@@ -4777,7 +5224,9 @@ pub fn Console(
                                 return;
                             }
                         }
-                        chat_messages.set(stored_messages_to_ui(messages));
+                        chat_messages.set(stored_messages_to_ui(
+                            checkpoints_bridge::with_fork_prefix(&id, messages),
+                        ));
                         chat_title_editing.set(false);
                         chat_title_editing_id.set(None);
                         chat_title_draft.set(String::new());
@@ -6425,6 +6874,18 @@ pub fn Console(
                                             toast.error("智能 UI 命令仅桌面版可在终端执行。");
                                         }
                                     },
+                                    on_open_service: move |(tab_id, title, url): (String, String, String)| {
+                                        center_tabs.with_mut(|tabs| {
+                                            active_center_id.with_mut(|active| {
+                                                let tab = CenterTab::new(
+                                                    tab_id,
+                                                    title,
+                                                    CenterTabKind::WebBrowser { url },
+                                                );
+                                                center_open_or_focus(tabs, active, tab);
+                                            });
+                                        });
+                                    },
                                 }
                             },
                             Some(CenterTabKind::File { path }) => rsx! {
@@ -6438,50 +6899,71 @@ pub fn Console(
                                     save_notice: fs_save_notice,
                                 }
                             },
-                            Some(CenterTabKind::FileMdPreview { path }) => rsx! {
-                                super::files::FileMdPreviewPane {
-                                    key: "md-preview:{path}",
-                                    path,
-                                    drafts: fs_drafts,
-                                    load_errors: fs_load_errors,
+                            Some(CenterTabKind::FileMdPreview { path }) => {
+                                let rev = fs_revisions().get(&path).copied().unwrap_or(0);
+                                rsx! {
+                                    super::files::FileMdPreviewPane {
+                                        key: "md-preview:{path}:{rev}",
+                                        path,
+                                        drafts: fs_drafts,
+                                        load_errors: fs_load_errors,
+                                    }
                                 }
-                            },
-                            Some(CenterTabKind::FileHtmlPreview { path }) => rsx! {
-                                super::files::FileHtmlPreviewPane {
-                                    key: "html-preview:{path}",
-                                    path,
+                            }
+                            Some(CenterTabKind::FileHtmlPreview { path }) => {
+                                let rev = fs_revisions().get(&path).copied().unwrap_or(0);
+                                rsx! {
+                                    super::files::FileHtmlPreviewPane {
+                                        key: "html-preview:{path}:{rev}",
+                                        path,
+                                    }
                                 }
-                            },
-                            Some(CenterTabKind::FilePdfPreview { path }) => rsx! {
-                                super::files::FilePdfPreviewPane {
-                                    key: "pdf-preview:{path}",
-                                    path,
+                            }
+                            Some(CenterTabKind::FilePdfPreview { path }) => {
+                                let rev = fs_revisions().get(&path).copied().unwrap_or(0);
+                                rsx! {
+                                    super::files::FilePdfPreviewPane {
+                                        key: "pdf-preview:{path}:{rev}",
+                                        path,
+                                    }
                                 }
-                            },
-                            Some(CenterTabKind::FileImagePreview { path }) => rsx! {
-                                super::files::FileImagePreviewPane {
-                                    key: "image-preview:{path}",
-                                    path,
+                            }
+                            Some(CenterTabKind::FileImagePreview { path }) => {
+                                let rev = fs_revisions().get(&path).copied().unwrap_or(0);
+                                rsx! {
+                                    super::files::FileImagePreviewPane {
+                                        key: "image-preview:{path}:{rev}",
+                                        path,
+                                    }
                                 }
-                            },
-                            Some(CenterTabKind::FileAudioPreview { path }) => rsx! {
-                                super::files::FileAudioPreviewPane {
-                                    key: "audio-preview:{path}",
-                                    path,
+                            }
+                            Some(CenterTabKind::FileAudioPreview { path }) => {
+                                let rev = fs_revisions().get(&path).copied().unwrap_or(0);
+                                rsx! {
+                                    super::files::FileAudioPreviewPane {
+                                        key: "audio-preview:{path}:{rev}",
+                                        path,
+                                    }
                                 }
-                            },
-                            Some(CenterTabKind::FileStlPreview { path }) => rsx! {
-                                super::files::FileStlPreviewPane {
-                                    key: "stl-preview:{path}",
-                                    path,
+                            }
+                            Some(CenterTabKind::FileStlPreview { path }) => {
+                                let rev = fs_revisions().get(&path).copied().unwrap_or(0);
+                                rsx! {
+                                    super::files::FileStlPreviewPane {
+                                        key: "stl-preview:{path}:{rev}",
+                                        path,
+                                    }
                                 }
-                            },
-                            Some(CenterTabKind::FileOfficePreview { path }) => rsx! {
-                                super::files::FileOfficePreviewPane {
-                                    key: "office-preview:{path}",
-                                    path,
+                            }
+                            Some(CenterTabKind::FileOfficePreview { path }) => {
+                                let rev = fs_revisions().get(&path).copied().unwrap_or(0);
+                                rsx! {
+                                    super::files::FileOfficePreviewPane {
+                                        key: "office-preview:{path}:{rev}",
+                                        path,
+                                    }
                                 }
-                            },
+                            }
                             Some(CenterTabKind::WebBrowser { url }) => {
                                 // 多个浏览器标签共用同一渲染位：按标签 id 加 key，
                                 // 切换标签时重建面板（地址栏草稿、iframe 不串到别的标签）。
@@ -7121,6 +7603,7 @@ pub fn Console(
                                         .collect::<Vec<_>>()
                                         .join("");
                                     let content_for_click = visible_content.clone();
+                                    let title_hint = visible_content.clone();
                                     let attachments_for_click = attachments.clone();
                                     let segs_for_edit = display_segs.clone();
                                     rsx! {
@@ -7333,6 +7816,37 @@ pub fn Console(
                                                                 class: CHAT_AI_ACTION_ICON,
                                                             }
                                                         }
+                                                        if checkpoints_bridge::available() {
+                                                            button {
+                                                                r#type: "button",
+                                                                class: CHAT_AI_ACTION_BTN,
+                                                                title: "回撤到这条消息之前（另开窗口继续，本窗口不动）",
+                                                                aria_label: "回撤到这条消息之前",
+                                                                onclick: move |evt: MouseEvent| {
+                                                                    evt.stop_propagation();
+                                                                    let conv_id = active_conversation_id();
+                                                                    let parent_title = conversations()
+                                                                        .iter()
+                                                                        .find(|c| c.id == conv_id)
+                                                                        .map(|c| c.title.clone());
+                                                                    revert_to_before_message(
+                                                                        &chat_messages(),
+                                                                        msg_idx,
+                                                                        conv_id,
+                                                                        parent_title.as_deref(),
+                                                                        &title_hint,
+                                                                        toast,
+                                                                    );
+                                                                },
+                                                                Icon {
+                                                                    icon: LdUndo2,
+                                                                    width: 14,
+                                                                    height: 14,
+                                                                    fill: "currentColor",
+                                                                    class: CHAT_AI_ACTION_ICON,
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -7491,6 +8005,31 @@ pub fn Console(
                                                 div { class: "{CHAT_BUBBLE} {CHAT_BUBBLE_AI}",
                                                     ChatMarkdownBody {
                                                         content: content.clone(),
+                                                        // 回复里的命令块：点「运行」直接丢给终端执行。
+                                                        on_run_command: move |command: String| {
+                                                            #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+                                                            {
+                                                                let root = fs_root_path();
+                                                                let cwd = if root.trim().is_empty() {
+                                                                    None
+                                                                } else {
+                                                                    Some(root)
+                                                                };
+                                                                terminal_pending_run.set(Some(
+                                                                    crate::desktop::terminal::TerminalRunRequest {
+                                                                        session_name: "pusa".into(),
+                                                                        cwd,
+                                                                        command,
+                                                                     },
+                                                                ));
+                                                                show_terminal.set(true);
+                                                            }
+                                                            #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+                                                            {
+                                                                let _ = command;
+                                                                toast.error("命令仅桌面版可在终端执行。");
+                                                            }
+                                                        },
                                                     }
                                                 }
                                             }
@@ -7599,6 +8138,8 @@ pub fn Console(
                                                         }
                                                     }
                                                 }
+                                                // 本轮 tokens：跟在复制 / 重试右侧，胶囊边框；耗时不再重复展示。
+                                                ChatTurnMeta { usage: thinking.resolved_usage() }
                                             }
                                             }
                                         }
@@ -7648,6 +8189,80 @@ pub fn Console(
                                     );
                                 }
                             },
+                            if let Some(turns) = new_task_hint_turns(
+                                chat_messages,
+                                active_conversation_id,
+                                chat_new_task_hint_dismissed,
+                            ) {
+                                div { class: CHAT_NEW_TASK_HINT_HOST,
+                                    div { class: CHAT_NEW_TASK_HINT, role: "status",
+                                        p { class: CHAT_NEW_TASK_HINT_TEXT,
+                                            "当前任务已达到 {turns} 轮，创建新任务可能会获得更好的结果。"
+                                        }
+                                        button {
+                                            r#type: "button",
+                                            class: CHAT_NEW_TASK_HINT_NEW,
+                                            onclick: move |evt| {
+                                                evt.stop_propagation();
+                                                open_new_task(
+                                                    active_conversation_id,
+                                                    conversations,
+                                                    chat_messages,
+                                                    chat_messages_cache,
+                                                    chat_busy,
+                                                    chat_title_editing,
+                                                    chat_title_editing_id,
+                                                    chat_title_draft,
+                                                    chat_history_error,
+                                                );
+                                            },
+                                            "新建任务"
+                                        }
+                                        button {
+                                            r#type: "button",
+                                            class: CHAT_NEW_TASK_HINT_LATER,
+                                            onclick: move |evt| {
+                                                evt.stop_propagation();
+                                                chat_new_task_hint_dismissed
+                                                    .set(Some(active_conversation_id()));
+                                            },
+                                            "稍后"
+                                        }
+                                    }
+                                }
+                            }
+                            if !chat_subtasks().is_empty() {
+                                div { class: CHAT_SUBTASK_PANEL_HOST,
+                                    div {
+                                        class: CHAT_SUBTASK_PANEL,
+                                        role: "status",
+                                        "aria-live": "polite",
+                                        div { class: CHAT_SUBTASK_PANEL_HEAD,
+                                            span { class: CHAT_SUBTASK_PANEL_TITLE, "任务拆分" }
+                                            span { class: CHAT_SUBTASK_PANEL_COUNT,
+                                                "{chat_subtasks().iter().filter(|t| t.status == SubtaskStatus::Done).count()}/{chat_subtasks().len()} 已完成"
+                                            }
+                                        }
+                                        for item in chat_subtasks() {
+                                            div {
+                                                key: "{item.index}",
+                                                class: "{CHAT_SUBTASK_ROW} {subtask_row_class(item.status)}",
+                                                span { class: CHAT_SUBTASK_IDX, "{item.index + 1}" }
+                                                span { class: CHAT_SUBTASK_ITEM_TEXT, "{item.text}" }
+                                                if item.status == SubtaskStatus::Done {
+                                                    Icon {
+                                                        icon: LdCheck,
+                                                        width: 12,
+                                                        height: 12,
+                                                        fill: "currentColor",
+                                                        class: CHAT_SUBTASK_CHECK,
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             div { class: CHAT_INPUT_SHELL,
                         div { class: CHAT_COMPOSER_STACK,
                             ChatComposerCe {
@@ -7895,18 +8510,29 @@ pub fn Console(
                                                                 .as_deref()
                                                                 == Some(group_key.as_str());
                                                             let models_in_group = group.models.clone();
+                                                            let models_for_probe = group.models.clone();
+                                                            let group_cred_id = group
+                                                                .key
+                                                                .strip_prefix("cred:")
+                                                                .map(|v| v.to_string());
+                                                            let group_probing = chat_model_group_checking()
+                                                                .as_deref()
+                                                                == group_cred_id.as_deref();
+                                                            let toggle_key_click = group_key_toggle.clone();
+                                                            let toggle_key_kbd = group_key_toggle.clone();
                                                             rsx! {
                                                                 div {
                                                                     key: "{group_key}",
                                                                     class: CHAT_SHEET_GROUP,
                                                         "data-open": is_open,
-                                                                    button {
-                                                                        r#type: "button",
+                                                                    div {
                                                                         class: CHAT_SHEET_GROUP_HEAD,
+                                                                        role: "button",
+                                                                        tabindex: "0",
                                                                         aria_expanded: is_open,
                                                                         onclick: move |e| {
                                                                             e.stop_propagation();
-                                                                            let next = group_key_toggle.clone();
+                                                                            let next = toggle_key_click.clone();
                                                                             chat_model_group_remembered.set(true);
                                                                             if chat_model_group_open().as_deref()
                                                                                 == Some(next.as_str())
@@ -7914,6 +8540,24 @@ pub fn Console(
                                                                                 chat_model_group_open.set(None);
                                                                             } else {
                                                                                 // 手风琴：只保留当前分组展开。
+                                                                                chat_model_group_open.set(Some(next));
+                                                                            }
+                                                                        },
+                                                                        onkeydown: move |e: KeyboardEvent| {
+                                                                            let is_enter = e.key() == Key::Enter;
+                                                                            let is_space = matches!(e.key(), Key::Character(ref c) if c == " ");
+                                                                            if !is_enter && !is_space {
+                                                                                return;
+                                                                            }
+                                                                            e.prevent_default();
+                                                                            e.stop_propagation();
+                                                                            let next = toggle_key_kbd.clone();
+                                                                            chat_model_group_remembered.set(true);
+                                                                            if chat_model_group_open().as_deref()
+                                                                                == Some(next.as_str())
+                                                                            {
+                                                                                chat_model_group_open.set(None);
+                                                                            } else {
                                                                                 chat_model_group_open.set(Some(next));
                                                                             }
                                                                         },
@@ -7935,6 +8579,64 @@ pub fn Console(
                                                                             }
                                                                         }
                                                                         span { class: CHAT_SHEET_GROUP_TITLE, "{group_title}" }
+                                                                        // 供应商名后紧跟一个检测图标：只探测这一家，不打扰其它分组。
+                                                                        if let Some(cred_id) = group_cred_id.clone() {
+                                                                            button {
+                                                                                r#type: "button",
+                                                                                class: CHAT_SHEET_GROUP_PROBE,
+                                                                                "data-busy": group_probing,
+                                                                                title: if group_probing {
+                                                                                    "正在检测该供应商网络…"
+                                                                                } else {
+                                                                                    "检测该供应商网络"
+                                                                                },
+                                                                                aria_label: "检测该供应商网络",
+                                                                                disabled: group_probing,
+                                                                                onclick: {
+                                                                                    let cred_for_guard = cred_id.clone();
+                                                                                    let cred_for_task = cred_id.clone();
+                                                                                    let models = models_for_probe.clone();
+                                                                                    move |e: MouseEvent| {
+                                                                                        e.stop_propagation();
+                                                                                        if chat_model_group_checking()
+                                                                                            .as_deref()
+                                                                                            == Some(cred_for_guard.as_str())
+                                                                                        {
+                                                                                            return;
+                                                                                        }
+                                                                                        chat_model_group_checking
+                                                                                            .set(Some(cred_for_guard.clone()));
+                                                                                        let cred = cred_for_task.clone();
+                                                                                        let models = models.clone();
+                                                                                        spawn(async move {
+                                                                                            let status = probe_chat_group_network(&cred, &models).await;
+                                                                                            chat_model_net.with_mut(|map| {
+                                                                                                for (id, ok) in status {
+                                                                                                    map.insert(id, ok);
+                                                                                                }
+                                                                                            });
+                                                                                            chat_model_group_checking.set(None);
+                                                                                        });
+                                                                                    }
+                                                                                },
+                                                                                if group_probing {
+                                                                                    Icon {
+                                                                                        icon: LdRefreshCw,
+                                                                                        width: 13,
+                                                                                        height: 13,
+                                                                                        fill: "currentColor",
+                                                                                        class: CHAT_SHEET_SPIN,
+                                                                                    }
+                                                                                } else {
+                                                                                    Icon {
+                                                                                        icon: LdWifi,
+                                                                                        width: 13,
+                                                                                        height: 13,
+                                                                                        fill: "currentColor",
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
                                                                         span { class: CHAT_SHEET_GROUP_COUNT, "{group_count}" }
                                                                     }
                                                                     if is_open {
@@ -8260,7 +8962,7 @@ pub fn Console(
                                                     div { class: CHAT_SHEET_CUSTOM_ACTIONS,
                                                         button {
                                                             r#type: "button",
-                                                            class: CHAT_SHEET_CUSTOM_ICON_BTN,
+                                                            class: CHAT_SHEET_PILL_BTN,
                                                             title: "添加模型",
                                                             aria_label: "添加模型",
                                                             onclick: move |_| {
@@ -8275,6 +8977,7 @@ pub fn Console(
                                                                 height: 15,
                                                                 fill: "currentColor",
                                                             }
+                                                            span { "添加模型" }
                                                         }
                                                         {
                                                             let probing = chat_model_net_checking();
@@ -8286,7 +8989,7 @@ pub fn Console(
                                                             rsx! {
                                                                 button {
                                                                     r#type: "button",
-                                                                    class: CHAT_SHEET_CUSTOM_ICON_BTN,
+                                                                    class: CHAT_SHEET_PILL_BTN,
                                                                         "data-busy": probing,
                                                                     title: "{probe_title}",
                                                                     aria_label: "检测网络",
@@ -8321,6 +9024,13 @@ pub fn Console(
                                                                             width: 15,
                                                                             height: 15,
                                                                             fill: "currentColor",
+                                                                        }
+                                                                    }
+                                                                    span {
+                                                                        if probing {
+                                                                            "检测中…"
+                                                                        } else {
+                                                                            "检测网络"
                                                                         }
                                                                     }
                                                                 }
@@ -8386,30 +9096,17 @@ pub fn Console(
                                 aria_label: "开启新对话",
                                 onclick: {
                                     move |_| {
-                                        stash_conversation_messages(
-                                            &active_conversation_id(),
-                                            chat_messages(),
+                                        open_new_task(
+                                            active_conversation_id,
+                                            conversations,
+                                            chat_messages,
                                             chat_messages_cache,
+                                            chat_busy,
+                                            chat_title_editing,
+                                            chat_title_editing_id,
+                                            chat_title_draft,
+                                            chat_history_error,
                                         );
-                                        spawn(async move {
-                                            match create_conversation().await {
-                                                Ok(conversation) => {
-                                                    let id = conversation.id.clone();
-                                                    let mut list = conversations();
-                                                    list.retain(|item| item.id != id);
-                                                    list.insert(0, conversation);
-                                                    conversations.set(list);
-                                                    active_conversation_id.set(id);
-                                                    chat_messages.set(welcome_chat_messages());
-                                                    chat_busy.set(false);
-                                                    chat_title_editing.set(false);
-                                                    chat_title_editing_id.set(None);
-                                                    chat_title_draft.set(String::new());
-                                                    chat_history_error.set(None);
-                                                }
-                                                Err(e) => chat_history_error.set(Some(e.to_string())),
-                                            }
-                                        });
                                     }
                                 },
                                 div { class: CHAT_HISTORY_CREATE_ICON,
@@ -8571,7 +9268,9 @@ pub fn Console(
                                                                             if active_conversation_id() != id {
                                                                                 return;
                                                                             }
-                                                                            chat_messages.set(stored_messages_to_ui(messages));
+                                                                            chat_messages.set(stored_messages_to_ui(
+                                                                                checkpoints_bridge::with_fork_prefix(&id, messages),
+                                                                            ));
                                                                             chat_title_editing.set(false);
                                                                             chat_title_editing_id.set(None);
                                                                             chat_title_draft.set(String::new());
@@ -8798,7 +9497,7 @@ pub fn Console(
                         h2 { class: API_MODAL_TITLE, "创建插件" }
                         p { class: API_MODAL_DESC,
                         "data-desc": true,
-                            "将在工作区 extensions/ 下新建插件目录，并写入 README 与 manifest 脚手架。"
+                            "将在插件目录下新建插件目录，并写入 README 与 manifest 脚手架（dev 为项目 extensions/，正式版为用户插件目录）。"
                         }
                         div { class: API_MODAL_FIELD,
                             input {
@@ -9482,6 +10181,40 @@ pub fn Console(
                 api_key: llm_modal_api_key,
                 base: llm_modal_base,
                 llm_server_openai,
+            }
+
+            // 编辑器里框选文字后右键：菜单由这一层弹出，正文点「加入对话」时才从草稿切出。
+            {
+                #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+                {
+                    rsx! {
+                        super::files::EditorSelectionBridge {
+                            drafts: fs_drafts,
+                            on_add_selection: move |sel: super::files::EditorSelectionPayload| {
+                                let id = chat_attachment_seq();
+                                chat_attachment_seq.set(id + 1);
+                                let att = crate::chat::attachment_from_editor_selection(
+                                    id,
+                                    sel.path,
+                                    sel.text,
+                                    sel.start_line,
+                                    sel.end_line,
+                                );
+                                push_composer_attachment(
+                                    COMPOSER_ROOT_MAIN,
+                                    chat_pending,
+                                    chat_can_send,
+                                    att,
+                                );
+                                show_chat.set(true);
+                            },
+                        }
+                    }
+                }
+                #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+                {
+                    rsx! {}
+                }
             }
         }
     }

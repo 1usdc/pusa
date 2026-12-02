@@ -4,7 +4,7 @@
 # just release-mac # 发布 macOS 版本（发布前需要推送到仓库）
 # just desktop-windows # 打包 Windows 桌面应用
 # just release-windows # 发布 Windows 版本
-# just release-notes # 更新 Release 说明里的下载按钮
+# just release-notes # 更新 Release 说明里的下载按钮（可以不用调用）
 # just version # 查看当前版本号和仓库打包版本号
 
 # 从 docker/.env 注入环境（compose / just server 共用）

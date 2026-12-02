@@ -82,6 +82,8 @@ main() {
 
 	[[ -f "${app}/Contents/MacOS/libpusa_core.dylib" ]] \
 		|| die "${app} 里没有 libpusa_core.dylib，请先 bash scripts/embed-pusa-core-macos.sh"
+	# extensions / skills 是开发期目录，不能进发布包（单独跑本脚本时也要兜底）
+	bash "${ROOT}/scripts/check-bundle-clean.sh" "${app}"
 	[[ -f "${ENTITLEMENTS}" ]] || die "缺少 entitlements: ${ENTITLEMENTS}"
 
 	app_identity="$(resolve_app_identity)"

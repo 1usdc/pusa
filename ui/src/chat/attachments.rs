@@ -24,6 +24,8 @@ pub struct ChatPendingAttachment {
     pub snippet_body: Option<String>,
     /// 代码块语言标记（如 `terminal`）；仅 `snippet_body` 使用。
     pub snippet_lang: Option<String>,
+    /// 选区所在的 1 基行区间；展开代码块时把「路径 + 行号」写进围栏信息行。
+    pub snippet_lines: Option<(u32, u32)>,
 }
 
 impl PartialEq for ChatPendingAttachment {
@@ -38,6 +40,7 @@ impl PartialEq for ChatPendingAttachment {
             && self.image_data_url.is_some() == other.image_data_url.is_some()
             && self.snippet_body.is_some() == other.snippet_body.is_some()
             && self.snippet_lang == other.snippet_lang
+            && self.snippet_lines == other.snippet_lines
             && self.snippet_body.as_ref().map(|s| s.len())
                 == other.snippet_body.as_ref().map(|s| s.len())
     }
@@ -71,7 +74,31 @@ impl ChatPendingAttachment {
             return None;
         }
         let lang = self.snippet_lang.as_deref().unwrap_or("");
-        Some(format!("```{lang}\n{body}\n```"))
+        // 围栏信息行带上「路径(行号)」，模型和气泡都能定位选区来源。
+        let info = match self.selection_header() {
+            Some(head) if lang.is_empty() => head,
+            Some(head) => format!("{lang} {head}"),
+            None => lang.to_string(),
+        };
+        Some(format!("```{info}\n{body}\n```"))
+    }
+
+    /// 选区来源标签：`src/main.rs(12-14)`；非文件选区返回 `None`。
+    pub fn selection_header(&self) -> Option<String> {
+        let (a, b) = self.snippet_lines?;
+        let path = self
+            .source_path
+            .as_deref()
+            .filter(|p| !p.trim().is_empty())?;
+        // 反引号会截断围栏信息行，这类路径不写来源。
+        if path.contains('`') || path.contains('\n') {
+            return None;
+        }
+        Some(if a == b {
+            format!("{path}({a})")
+        } else {
+            format!("{path}({a}-{b})")
+        })
     }
 }
 
@@ -248,6 +275,7 @@ pub fn attachment_from_bytes(
         is_dir: false,
         snippet_body: None,
         snippet_lang: None,
+        snippet_lines: None,
     }
 }
 
@@ -275,6 +303,7 @@ pub fn attachment_from_path(id: u64, path: impl Into<String>) -> ChatPendingAtta
         is_dir,
         snippet_body: None,
         snippet_lang: None,
+        snippet_lines: None,
     }
 }
 
@@ -325,6 +354,44 @@ pub fn attachment_from_terminal_selection(
         is_dir: false,
         snippet_body: Some(text),
         snippet_lang: Some("terminal".into()),
+        snippet_lines: None,
+    }
+}
+
+/// 编辑器选区「加入对话」：chip 显示 `文件名(12-14)`，发送时展开成带来源围栏的代码块。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+pub fn attachment_from_editor_selection(
+    id: u64,
+    path: impl Into<String>,
+    text: impl Into<String>,
+    start_line: u32,
+    end_line: u32,
+) -> ChatPendingAttachment {
+    let path = path.into();
+    let text = text.into();
+    let (a, b) = (start_line.min(end_line), start_line.max(end_line));
+    let file = Path::new(&path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(path.as_str())
+        .to_string();
+    let name = if a == b {
+        format!("{file}({a})")
+    } else {
+        format!("{file}({a}-{b})")
+    };
+    let lang = crate::shell::syntax::language_from_path(&path).to_string();
+    ChatPendingAttachment {
+        id,
+        name,
+        mime: "text/x-code-selection".into(),
+        preview_url: None,
+        image_data_url: None,
+        source_path: Some(path),
+        is_dir: false,
+        snippet_body: Some(text),
+        snippet_lang: Some(lang),
+        snippet_lines: Some((a, b)),
     }
 }
 
@@ -627,5 +694,26 @@ mod tests {
             }
             other => panic!("unexpected segs: {other:?}"),
         }
+    }
+
+    #[test]
+    fn selection_fence_puts_path_and_lines_in_the_info_string() {
+        let mut att = attachment_from_path(1, "/w/src/main.rs");
+        att.snippet_body = Some("fn main() {}".into());
+        att.snippet_lang = Some("rust".into());
+        att.snippet_lines = Some((12, 14));
+        assert_eq!(
+            att.snippet_fence().unwrap(),
+            "```rust /w/src/main.rs(12-14)\nfn main() {}\n```"
+        );
+        // 单行选区只写一个行号。
+        att.snippet_lines = Some((12, 12));
+        assert!(att
+            .snippet_fence()
+            .unwrap()
+            .starts_with("```rust /w/src/main.rs(12)\n"));
+        // 终端选区没有行区间，围栏保持原样。
+        att.snippet_lines = None;
+        assert_eq!(att.snippet_fence().unwrap(), "```rust\nfn main() {}\n```");
     }
 }

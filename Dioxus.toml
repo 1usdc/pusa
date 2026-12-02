@@ -12,6 +12,11 @@ publisher = "Pusa"
 # desktop/bundle-resources/pusa_core.dll；dx 只取文件名，装到 $INSTDIR 与 exe 同级。
 # 文件不存在时 dx 只 warn 跳过（macOS 走 embed-pusa-core-macos.sh，不需要这条）。
 resources = ["bundle-resources/pusa_core.dll"]
+# 注意：extensions/ 与 skills/ 是**开发期专用目录**，只在源码树里生效，严禁加进这里。
+# - 插件：dev 走项目根 extensions/（读源码），正式包只扫用户数据目录 extensions/；
+#        打包后用 scripts/check-bundle-clean.sh 兜底校验产物里不含这两个目录。
+# - 技能：dev 下载/读取项目根 skills/，正式包落用户数据目录 AnotherClaw/skills
+#        （见 pusa-core/src/core/skills.rs 的 download_root）。
 # bundle icon 三件套（路径相对 default_platform = "desktop" 的 crate root，即 desktop/）：
 #   - macOS .app Dock / Finder 用 .icns
 #   - Windows .msi/.exe 用 .ico（多尺寸打包）

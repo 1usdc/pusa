@@ -33,7 +33,7 @@ enum UpdateState {
         latest: String,
         pct: i16,
     },
-    /// Velopack：更新包已就位，点击即退出→应用→重启。
+    /// Velopack：更新包已就位，由左下角弹窗提醒重启应用完成更新。
     RestartReady {
         latest: String,
     },
@@ -50,7 +50,8 @@ enum UpdateState {
 enum UpdateAction {
     None,
     OpenUrl(String),
-    Restart,
+    /// 重新弹出左下角的「重启应用更新」提示（用户此前点过「稍后」）。
+    ShowPrompt,
 }
 
 /// 退出并应用已下载的 Velopack 更新；失败则回退为「打开发布页」。
@@ -309,6 +310,9 @@ pub fn StatusBar(
     let mut version = use_signal(app_version);
     #[allow(unused_mut)]
     let mut update = use_signal(|| UpdateState::Checking);
+    // Velopack 下载完成后由左下角弹窗提醒重启；点「稍后」关掉弹窗，状态栏那个安静入口
+    // 还在，点它会重新弹出提醒。
+    let mut update_prompt_dismissed = use_signal(|| false);
     // 工作区目录 basename；空字符串表示无可显示项目。
     #[allow(unused_mut)]
     let mut workspace_dir = use_signal(String::new);
@@ -411,14 +415,25 @@ pub fn StatusBar(
         ),
         UpdateState::Downloading { latest, pct } => (
             format!("下载 v{latest} {pct}%"),
-            format!("正在后台下载更新 v{latest}（增量包），完成后点击重启即可"),
+            format!("正在后台下载更新 v{latest}（增量包），完成后在左下角提示重启"),
             UpdateAction::None,
         ),
-        UpdateState::RestartReady { latest } => (
-            "重启更新".to_string(),
-            format!("v{latest} 已下载，点击重启完成更新"),
-            UpdateAction::Restart,
-        ),
+        // 已下载：右下角不抢位置，改由左下角弹窗提醒；点过「稍后」后只留一个安静入口。
+        UpdateState::RestartReady { latest } => {
+            if update_prompt_dismissed() {
+                (
+                    "(+1)".to_string(),
+                    format!("v{latest} 已下载，点击重新提示重启更新"),
+                    UpdateAction::ShowPrompt,
+                )
+            } else {
+                (
+                    String::new(),
+                    format!("v{latest} 已下载，等待重启完成更新"),
+                    UpdateAction::None,
+                )
+            }
+        }
         UpdateState::Failed { latest, msg } => (
             "(+1)".to_string(),
             format!("v{latest} 自动更新失败：{msg}（点击打开发布页手动下载）"),
@@ -431,7 +446,12 @@ pub fn StatusBar(
         ),
     };
     let update_clickable = !matches!(update_action, UpdateAction::None);
-    let update_is_restart = matches!(update_action, UpdateAction::Restart);
+    // 左下角的重启提醒：更新已下载且用户还没点「稍后」。
+    let restart_latest = match update() {
+        UpdateState::RestartReady { latest } => latest,
+        _ => String::new(),
+    };
+    let show_restart_prompt = !restart_latest.is_empty() && !update_prompt_dismissed();
 
     let branch_label = git.as_ref().map(|(branch, dirty)| {
         if *dirty {
@@ -631,25 +651,18 @@ pub fn StatusBar(
                 if update_clickable {
                     button {
                         r#type: "button",
-                        class: "group inline-flex items-baseline gap-[0.1rem] max-w-full px-[0.2rem] py-[0.1rem] rounded-[0.25rem] bg-transparent text-text-secondary whitespace-nowrap cursor-pointer hover:text-secondary-1 hover:bg-primary-3",
+                        class: "inline-flex items-baseline gap-[0.1rem] max-w-full px-[0.2rem] py-[0.1rem] rounded-[0.25rem] bg-transparent text-text-secondary whitespace-nowrap cursor-pointer hover:text-secondary-1 hover:bg-primary-3",
                         title: "{update_title}",
                         onclick: move |_| {
                             match update_action.clone() {
                                 UpdateAction::OpenUrl(url) => open_external_url(&url),
-                                UpdateAction::Restart => restart_to_apply_update(update),
+                                UpdateAction::ShowPrompt => update_prompt_dismissed.set(false),
                                 UpdateAction::None => {}
                             }
                         },
                         span { "v{ver} " }
-                        // 可重启：更新标签做成蓝底胶囊提示点击；普通可用态：蓝色加粗文字
-                        span {
-                            class: if update_is_restart {
-                                "px-[0.35rem] rounded-full bg-ac-blue text-white group-hover:brightness-110"
-                            } else {
-                                "text-ac-blue font-semibold"
-                            },
-                            "{update_label}"
-                        }
+                        // 有更新可点：蓝色加粗文字（重启提醒本体在左下角弹）。
+                        span { class: "text-ac-blue font-semibold", "{update_label}" }
                     }
                 } else {
                     span {
@@ -658,6 +671,30 @@ pub fn StatusBar(
                         span { "v{ver}" }
                         if !update_label.is_empty() {
                             span { class: "text-text-tertiary", " · {update_label}" }
+                        }
+                    }
+                }
+            }
+            // 更新包已就位：左下角小弹窗提醒重启，「稍后」关掉、「确定」退出并应用更新。
+            if show_restart_prompt {
+                div {
+                    class: "absolute left-[0.65rem] bottom-[calc(100%+6px)] z-40 w-[17.5rem] rounded-[8px] border border-primary-2 bg-primary p-[10px] shadow-[0_10px_28px_var(--shadow-color)]",
+                    role: "alertdialog",
+                    aria_label: "重启应用完成更新",
+                    p { class: "m-0 text-secondary-1 font-medium leading-[1.5]", "发现新版本 v{restart_latest}" }
+                    p { class: "mt-[4px] mb-0 text-[0.7rem] leading-[1.5] text-secondary-3", "更新包已下载，重启应用完成安装。" }
+                    div { class: "mt-[10px] flex items-center justify-end gap-[0.45rem]",
+                        button {
+                            r#type: "button",
+                            class: "border-0 rounded-[0.3rem] bg-transparent px-[0.45rem] py-[0.2rem] text-[0.7rem] font-[650] text-secondary-3 cursor-pointer hover:text-secondary-1 hover:bg-[var(--ac-item-hover-bg)]",
+                            onclick: move |_| update_prompt_dismissed.set(true),
+                            "稍后"
+                        }
+                        button {
+                            r#type: "button",
+                            class: "border-0 rounded-[0.3rem] bg-ac-blue px-[0.7rem] py-[0.2rem] text-[0.7rem] font-[650] text-white cursor-pointer hover:brightness-110",
+                            onclick: move |_| restart_to_apply_update(update),
+                            "确定"
                         }
                     }
                 }

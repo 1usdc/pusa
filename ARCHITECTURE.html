@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pusa 项目架构说明</title>
+<style>
+  :root{
+    --bg:#f7f8fa; --panel:#ffffff; --ink:#1f2430; --sub:#5b6472; --line:#e4e7ec;
+    --accent:#4f46e5; --accent2:#0ea5e9; --amber:#d97706; --green:#059669;
+    --code-bg:#eef2ff; --chip:#eef1f6; --shadow:0 1px 3px rgba(16,24,40,.06),0 8px 24px rgba(16,24,40,.05);
+    --mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+       color:var(--ink);background:var(--bg);line-height:1.65;font-size:15px}
+  a{color:var(--accent);text-decoration:none}
+
+  /* ---------- 顶栏 ---------- */
+  header{position:sticky;top:0;z-index:50;background:rgba(255,255,255,.92);backdrop-filter:blur(12px);
+         border-bottom:1px solid var(--line);padding:14px 24px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+  header h1{font-size:20px;margin:0;font-weight:700;letter-spacing:.2px}
+  header h1 .badge{font-size:11px;font-weight:600;background:var(--accent);color:#fff;border-radius:999px;
+                   padding:2px 9px;vertical-align:middle;margin-left:8px}
+  .toolbar{display:flex;gap:8px;align-items:center;margin-left:auto;flex-wrap:wrap}
+  .toolbar button,.toolbar input{font:inherit;font-size:13px}
+  .toolbar button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer;
+                  color:var(--ink);transition:.15s}
+  .toolbar button:hover{border-color:var(--accent);color:var(--accent);background:var(--code-bg)}
+  .toolbar input{border:1px solid var(--line);border-radius:8px;padding:7px 12px;width:240px;outline:none}
+  .toolbar input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(79,70,229,.12)}
+
+  /* ---------- 布局 ---------- */
+  .wrap{max-width:1280px;margin:0 auto;padding:24px;display:grid;grid-template-columns:250px 1fr;gap:24px}
+  nav.toc{position:sticky;top:80px;align-self:start;max-height:calc(100vh - 100px);overflow:auto;
+          background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;box-shadow:var(--shadow)}
+  nav.toc h3{font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--sub);margin:4px 6px 10px}
+  nav.toc a{display:block;padding:6px 10px;border-radius:8px;color:var(--sub);font-size:13.5px}
+  nav.toc a:hover{background:var(--code-bg);color:var(--accent)}
+  main{min-width:0}
+
+  /* ---------- 概览卡片 ---------- */
+  .hero{background:linear-gradient(135deg,#4f46e5,#0ea5e9);color:#fff;border-radius:16px;padding:26px 28px;
+        box-shadow:var(--shadow);margin-bottom:22px}
+  .hero h2{margin:0 0 8px;font-size:22px}
+  .hero p{margin:0;opacity:.92;font-size:14.5px;max-width:900px}
+  .stats{display:flex;gap:26px;flex-wrap:wrap;margin-top:18px}
+  .stats div{font-size:13px;opacity:.9}
+  .stats b{display:block;font-size:22px;opacity:1}
+
+  .arch-diagram{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;
+                box-shadow:var(--shadow);margin-bottom:22px;overflow-x:auto}
+  .arch-diagram h3{margin:0 0 14px;font-size:15px}
+  .diagram{font-family:var(--mono);font-size:12.5px;line-height:1.5;color:var(--sub);white-space:pre;color:#374151}
+
+  section{margin-bottom:26px}
+  section>h2{font-size:18px;margin:0 0 12px;padding-bottom:8px;border-bottom:2px solid var(--line)}
+  .note{background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:10px;padding:10px 14px;font-size:13px;margin:12px 0}
+
+  /* ---------- 折叠树 ---------- */
+  details.node{background:var(--panel);border:1px solid var(--line);border-radius:12px;margin:8px 0;
+               box-shadow:0 1px 2px rgba(16,24,40,.04);overflow:hidden}
+  details.node>summary{cursor:pointer;padding:11px 16px;display:flex;align-items:center;gap:10px;
+                       list-style:none;user-select:none;transition:background .15s}
+  details.node>summary::-webkit-details-marker{display:none}
+  details.node>summary:hover{background:var(--code-bg)}
+  details.node>summary .arrow{font-size:11px;color:var(--sub);transition:transform .18s;display:inline-block;width:12px}
+  details.node[open]>summary .arrow{transform:rotate(90deg)}
+  .ico{font-size:16px}
+  .name{font-family:var(--mono);font-weight:600;font-size:13.5px;color:var(--ink)}
+  .kind{font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;letter-spacing:.3px}
+  .kind.dir{background:#e0e7ff;color:#4338ca}
+  .kind.file{background:#e0f2fe;color:#0369a1}
+  .kind.config{background:#fef3c7;color:#b45309}
+  .kind.content{background:#d1fae5;color:#047857}
+  .lines{font-size:11.5px;color:var(--sub);margin-left:auto;font-family:var(--mono)}
+  .node-body{padding:2px 16px 14px 38px;border-top:1px dashed var(--line)}
+  .node-body>p.desc{margin:12px 0;font-size:13.5px;color:var(--sub)}
+  details.node details.node{margin:6px 0}
+
+  /* 符号列表 */
+  .symbols{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:8px;margin:10px 0 4px}
+  .sym{background:#f8fafc;border:1px solid var(--line);border-left:3px solid var(--accent2);
+       border-radius:8px;padding:8px 11px;font-size:12.5px}
+  .sym .sig{font-family:var(--mono);font-weight:600;color:#0f172a;font-size:12.5px}
+  .sym .stag{font-size:10px;font-weight:600;padding:0 6px;border-radius:4px;margin-right:6px;color:#fff}
+  .stag.fn{background:var(--accent)} .stag.struct{background:var(--green)}
+  .stag.comp{background:#db2777} .stag.enum{background:var(--amber)}
+  .stag.table{background:#7c3aed} .stag.const{background:#0891b2}
+  .sym .sdesc{color:var(--sub);margin-top:3px;line-height:1.5}
+
+  .kv{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0}
+  .kv th,.kv td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+  .kv th{background:#f8fafc;color:var(--sub);font-weight:600}
+  .kv td code{font-family:var(--mono);font-size:12px;color:#0f172a}
+
+  .hidden{display:none!important}
+  mark{background:#fde68a;border-radius:2px;padding:0 1px}
+  footer{text-align:center;color:var(--sub);font-size:12px;padding:30px 0}
+  @media(max-width:900px){.wrap{grid-template-columns:1fr}nav.toc{display:none}}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Pusa 项目架构说明 <span class="badge">Dioxus 0.7 · Rust</span></h1>
+  <div class="toolbar">
+    <input id="search" type="search" placeholder="搜索目录 / 文件 / 函数…" autocomplete="off">
+    <button id="expandAll">展开全部</button>
+    <button id="collapseAll">折叠全部</button>
+  </div>
+</header>
+
+<div class="wrap">
+  <nav class="toc">
+    <h3>目录导航</h3>
+    <a href="#overview">概览与依赖图</a>
+    <a href="#protocol">protocol 契约层</a>
+    <a href="#shared">shared 门面层</a>
+    <a href="#core">pusa-core 核心</a>
+    <a href="#ui">ui 界面层</a>
+    <a href="#entries">web / desktop / server 入口</a>
+    <a href="#content">内容与外围目录</a>
+    <a href="#scripts">构建与发布脚本</a>
+    <a href="#dataflow">数据流与关键流程</a>
+  </nav>
+
+  <main>
+    <!-- ============ 概览 ============ -->
+    <section id="overview">
+      <div class="hero">
+        <h2>一套 Agent 控制台，桌面端 + Web 双形态</h2>
+        <p>Pusa 基于 Rust + Dioxus 0.7 构建。协议先行（protocol），业务收敛于闭源核心 pusa-core（经 shared 动态加载），
+           UI 一份代码用 feature 区分 Web / Desktop，server 提供 HTTP + SSE。下方按目录、子目录及函数层级逐项展开说明。</p>
+        <div class="stats">
+          <div><b>6</b>Workspace Crates</div>
+          <div><b>27</b>pusa-core 源文件</div>
+          <div><b>59</b>ui 源文件</div>
+          <div><b>11</b>核心数据库表</div>
+          <div><b>~58</b>FFI 分发方法</div>
+        </div>
+      </div>
+
+      <div class="arch-diagram">
+        <h3>依赖关系与部署形态</h3>
+<div class="diagram">┌──────────────┐        ┌──────────────┐
+│  web (WASM)  │        │   desktop    │
+│  dx serve    │        │ wry/WebView2 │
+└──────┬───────┘        └──────┬───────┘
+       │ HTTP/SSE              │ 进程内直接调用
+       ▼                       ▼
+┌──────────────┐        ┌──────────────┐
+│   server     │───────▶│   shared     │  ← 开源薄门面（libloading）
+│ Axum + SSE   │        │ RuntimeContext│
+└──────┬───────┘        └──────┬───────┘
+       │                       │ FFI (C ABI)
+       └──── protocol ◀────────┘
+                  ▲
+                  │ DTO / SSE 类型
+        ┌─────────┴─────────┐
+        │        ui        │  ← Web / Desktop 共用的 Dioxus 界面
+        └───────────────────┘
+                  │
+                  ▼
+        ┌───────────────────┐
+        │ libpusa_core      │  ← 闭源 cdylib（源码 pusa-core/，预编译 vendor/）
+        │ SQLite · Agent · 工具 · 策略调度 · 代码索引
+        └───────────────────┘</div>
+      </div>
+
+      <div class="note">💡 点击任意目录/文件行即可展开或折叠；顶部搜索框会按名称与说明实时过滤并高亮；「展开全部 / 折叠全部」一键切换。</div>
+    </section>
+
+    <!-- ============ protocol ============ -->
+    <section id="protocol">
+      <h2>protocol/ — 契约层</h2>
+      <div id="tree-protocol"></div>
+    </section>
+
+    <!-- ============ shared ============ -->
+    <section id="shared">
+      <h2>shared/ — 开源运行时门面</h2>
+      <div id="tree-shared"></div>
+    </section>
+
+    <!-- ============ pusa-core ============ -->
+    <section id="core">
+      <h2>pusa-core/ — 闭源核心（cdylib 源码）</h2>
+      <div id="tree-core"></div>
+    </section>
+
+    <!-- ============ ui ============ -->
+    <section id="ui">
+      <h2>ui/ — Dioxus 界面层</h2>
+      <div id="tree-ui"></div>
+    </section>
+
+    <!-- ============ 入口 ============ -->
+    <section id="entries">
+      <h2>web / desktop / server — 三个可执行入口</h2>
+      <div id="tree-entries"></div>
+    </section>
+
+    <!-- ============ 内容目录 ============ -->
+    <section id="content">
+      <h2>内容与外围目录</h2>
+      <div id="tree-content"></div>
+    </section>
+
+    <!-- ============ 脚本 ============ -->
+    <section id="scripts">
+      <h2>构建 / 打包 / 发布脚本</h2>
+      <div id="tree-scripts"></div>
+    </section>
+
+    <!-- ============ 数据流 ============ -->
+    <section id="dataflow">
+      <h2>数据流与关键流程</h2>
+      <div id="tree-flow"></div>
+    </section>
+
+    <footer>Pusa 架构说明 · 由仓库源码与 CODE_STRUCTURE.md 整理生成 · 结构演进请同步更新本文档</footer>
+  </main>
+</div>
+
+<script>
+/* ================================================================
+   数据：按「目录 → 文件 → 符号（函数/结构/组件/表）」层级组织
+   节点字段：n 名称, k 类型(dir/file/config/content), d 说明,
+            l 行数, s 符号数组[{t,n,d}], c 子节点, x 额外HTML表格
+   ================================================================ */
+const DATA = {
+protocol: [
+  {n:"protocol/src/lib.rs",k:"file",l:1235,d:"跨端共享的 JSON / SSE 负载类型，Web / Desktop / Server / Shared 共用，避免各端手写字段不一致。纯 DTO 层，无业务逻辑依赖。",s:[
+    {t:"struct",n:"ChatTurnRequest",d:"一轮对话请求：messages/system/model/mode/max_agent_steps/terminal_scrollback，含 client_turn_id 幂等键"},
+    {t:"enum",n:"ChatTurnMode",d:"工作模式 Agent / Plan / Debug / Multitask / Ask；Ask 禁用工具循环"},
+    {t:"struct",n:"ChatMessageDto",d:"单条消息 role/content/images，images 支持 base64 多模态"},
+    {t:"struct",n:"ConversationSummaryDto",d:"会话摘要：标题、消息数、末条预览、时间戳"},
+    {t:"struct",n:"AgentRunDetailDto",d:"Agent 运行详情：状态、模型、耗时、steps"},
+    {t:"enum",n:"AgentRunStatus",d:"状态机 queued→running→completed/error/cancelled/interrupted，终态不可迁移"},
+    {t:"struct",n:"TokenUsageDto",d:"上游 usage 真值：prompt/completion tokens 及细节"},
+    {t:"struct",n:"SseFrame",d:"带会话内单调 seq 的事件帧，支持 Last-Event-ID 断线续传"},
+    {t:"enum",n:"SseEvent",d:"事件枚举：step/thinking/answer_delta/tool/heartbeat/done/error/run_started/cancelled/subtask 等"},
+    {t:"struct",n:"ConversationEventDto",d:"conversation_events 表行，kind + 可直接回放的 payload"},
+    {t:"struct",n:"ActiveAgentRunDto",d:"会话当前 run 摘要，用于「先到先得」互斥与重连"},
+    {t:"struct",n:"PersonaBody / PersonaPolishRequest",d:"系统提示词读写与 LLM 润色"},
+    {t:"struct",n:"RoleDto / RoleCreateRequest / RoleUpdateRequest",d:"多角色实体与创建/部分更新请求"},
+    {t:"struct",n:"LlmConfigDto / LlmCredentialDto",d:"LLM 配置、一组凭证（厂商+Key+Base URL）及增删"},
+    {t:"enum",n:"LlmApiProvider",d:"Openai / Anthropic 双厂商枚举，按 Key 前缀推断"},
+    {t:"struct",n:"SkillMarketItemDto / SkillMarketResponse",d:"技能市场卡片与响应"},
+    {t:"struct",n:"EquippedSkillsDto / InstalledSkillDto",d:"已装备 slug 列表与本地已安装技能"},
+    {t:"struct",n:"StrategyDto / StrategyRunDto / StrategyEvent",d:"自动化策略实体、执行记录、事件总线（Changed/RunStarted/RunFinished/Resync）"},
+    {t:"struct",n:"StrategySemanticParseRequest",d:"构建器配置 + 自然语言 → 流式生成策略提示词"},
+    {t:"struct",n:"CredentialUpsertRequest / CredentialStatusDto",d:"交易所凭证写入；读取仅回状态不回明文"},
+    {t:"struct",n:"LiveAssetsDashboardDto / LiveAssetTradeHistoryDto",d:"实盘资产看板与交易历史"},
+    {t:"struct",n:"PluginSmartUiDto / PluginSmartUiActionDto",d:"应用/插件的可执行动作面板（命令、是否 detached）"},
+    {t:"struct",n:"AboutInfoDto / ServerIpDto",d:"版本部署信息；服务端公网 IP（交易所白名单提示）"},
+  ]},
+],
+
+shared: [
+  {n:"shared/src/lib.rs",k:"file",l:653,d:"闭源核心的开放门面：RuntimeContext 持有 FFI Handle + StrategyEvent 广播；把同步 FFI 桥接为 async，对外暴露与核心同名的所有业务方法。",s:[
+    {t:"struct",n:"RuntimeContext",d:"门面核心：Arc<ffi::Handle> + broadcast::Sender<StrategyEvent>"},
+    {t:"fn",n:"RuntimeContext::open()",d:"打开 ffi handle，启动 event pump 把核心 JSON 事件解析为 StrategyEvent 广播"},
+    {t:"fn",n:"subscribe_strategy_events()",d:"供 server SSE 与桌面端订阅策略事件"},
+    {t:"fn",n:"call_json_async / call_json_opt_async / call_unit_async",d:"用 tokio::task::block_in_place 把同步 FFI 桥接到 async"},
+    {t:"fn",n:"run_chat_turn[_with_client_headers]",d:"一轮流式对话（异步门面）"},
+    {t:"fn",n:"llm_config_get/upsert · llm_credential_* · persona_polish",d:"LLM 配置与凭证、人格润色"},
+    {t:"fn",n:"conversation_* · agent_run_detail · cancel_* · active_agent_run",d:"会话与 run 全生命周期封装"},
+    {t:"fn",n:"skill_market_search/install · equipped_skills_* · installed_skills_*",d:"技能市场与装备管理"},
+    {t:"fn",n:"strategies_list · strategy_create/update/delete · due_running_strategies",d:"策略 CRUD 与到期扫描"},
+    {t:"fn",n:"credential_* · live_assets · live_asset_trade_history",d:"交易所凭证与实盘资产"},
+    {t:"const",n:"ERR_MODEL_REQUIRED / require_model_id()",d:"统一模型必填校验错误"},
+  ]},
+  {n:"shared/src/ffi.rs",k:"file",l:365,d:"动态加载 libpusa_core 的关键实现：libloading 按平台选库名，按候选路径搜索，解析 10 个 C 符号并缓存；Handle 析构自动 free。",s:[
+    {t:"fn",n:"dylib_name()",d:"按平台选 pusa_core.dll / libpusa_core.dylib / libpusa_core.so"},
+    {t:"fn",n:"candidate_paths()",d:"搜索顺序：PUSA_CORE_LIB → vendor/<triple>/ → 可执行文件同目录及 pusa-core/ 子目录"},
+    {t:"fn",n:"load_api()",d:"Library::new 加载后 Box::leak 常驻，解析 10 个 C 符号，Lazy 缓存"},
+    {t:"struct",n:"Handle + Drop",d:"持有 core 运行时指针，析构调用 pusa_runtime_free"},
+    {t:"fn",n:"call_json / call_json_opt / call_unit / call_stream",d:"C ABI 调用封装，simd-json 加速序列化；call_stream 用 C 回调 trampoline"},
+    {t:"fn",n:"spawn_scheduler / start_event_pump / project_root / enriched_path",d:"策略调度、事件回调、项目根与增强 PATH"},
+  ]},
+  {n:"shared/src/db.rs",k:"file",l:21,d:"AuthAccount 的 JSON FFI 镜像（钱包地址、链 ID、token 等），真实实现在 pusa-core。",s:[
+    {t:"struct",n:"AuthAccount",d:"认证账户 DTO 镜像，含别名兼容字段"},
+  ]},
+],
+
+core: [
+  {n:"pusa-core/src/lib.rs",k:"file",l:1449,d:"对外 API 总入口与 RuntimeContext 定义。模块通过 #[path] 把 core/ 下模块挂到 crate 根；提供角色/会话/技能/策略/凭证/对话等全部函数实现，是 FFI 分发的实际接收者。",s:[
+    {t:"struct",n:"RuntimeContext { inner: Arc<Inner> }",d:"持有 DB 连接、API Key、公网 IP 缓存、策略事件广播、run 注册表、会话互斥锁"},
+    {t:"fn",n:"RuntimeContext::open(path, key)",d:"打开 SQLite、迁移、扫描本地技能、回收僵尸 run、初始化事件总线"},
+    {t:"fn",n:"subscribe_strategy_events / emit_strategy_event",d:"策略事件总线的收发"},
+    {t:"fn",n:"run_chat_turn[_with_client_headers](req, tx)",d:"一轮流式对话总入口：会话互斥 → 解析密钥/厂商/model → 交 chat::run_chat_turn"},
+    {t:"fn",n:"cancel_agent_run / cancel_conversation_run",d:"取消 run（进程内 + DB 双标记）"},
+    {t:"fn",n:"conversation_events(cid, after_seq, limit)",d:"断线续传事件日志"},
+    {t:"fn",n:"roles_* / conversation_* / agent_run_detail",d:"角色与会话/消息/Agent 运行详情 CRUD"},
+    {t:"fn",n:"skill_market_search / skill_install / equipped_skills_*",d:"技能市场、安装、装备状态"},
+    {t:"fn",n:"strategies_* / strategy_runs_* / claim_strategy_run_lock",d:"策略与策略运行全生命周期（mutation 广播 StrategyEvent）"},
+    {t:"fn",n:"credential_upsert / live_assets / credential_envs_for_working_dir",d:"交易所凭证 AES-GCM 加密、实时资产、按工作目录注入环境变量"},
+    {t:"fn",n:"persona_get/set/polish · plugin_smart_ui_generate",d:"人格读写润色、智能 UI JSON 生成"},
+    {t:"fn",n:"infer_strategy_frequency_seconds_with_ai",d:"用 LLM 从策略 prompt 推断调度间隔（30–86400s，默认 300s）"},
+    {t:"const",n:"STALE_RUN_SECS=900 · CONVERSATION_LEASE_STALE_SECS=180",d:"僵尸 run 与会话租约失效阈值"},
+  ]},
+  {n:"pusa-core/src/ffi.rs + ffi_dispatch.inc.rs",k:"file",l:349,d:"C ABI 层：FfiRuntime 句柄持有 RuntimeContext + tokio Runtime；dispatch 是约 58 个方法的统一 match 分发（参数取值 → ctx.* → JSON 回包）。",s:[
+    {t:"struct",n:"FfiRuntime / UserPtr / StreamCb",d:"运行时句柄、回调用户指针包装"},
+    {t:"fn",n:"pusa_runtime_open / free / pusa_string_free",d:"创建/释放运行时句柄与返回字符串"},
+    {t:"fn",n:"pusa_runtime_call / pusa_runtime_call_stream",d:"非流式与流式调用；流式仅支持 run_chat_turn 与 semantic_parse，泵 SseFrame 给 C 回调"},
+    {t:"fn",n:"pusa_spawn_strategy_scheduler / start_strategy_event_pump",d:"在库内 runtime 启动策略调度循环、订阅事件回调"},
+    {t:"fn",n:"dispatch_async (ffi_dispatch.inc.rs)",d:"约 58 个方法按类分发：LLM配置/persona/角色/会话/钱包/技能/策略/凭证资产/频率推断/运行控制"},
+    {t:"fn",n:"parse_args / arg_str / arg_i64 / ok_data / err_msg",d:"C 字符串 ↔ JSON 参数解析与回包构造"},
+  ]},
+  {n:"pusa-core/src/run_control.rs",k:"file",l:144,d:"三层并发保护：单 run 取消令牌、进程内 run 注册表、会话级异步互斥锁。",s:[
+    {t:"struct",n:"CancelToken",d:"AtomicBool 无 await 取消信号：new/cancel/is_cancelled"},
+    {t:"struct",n:"RunRegistry",d:"按 run_id / 会话取消，register/unregister/cancel_run/cancel_conversation"},
+    {t:"struct",n:"ConversationLocks",d:"每会话一个 AsyncMutex，try_acquire 抢锁，超 1024 条回收"},
+    {t:"struct",n:"TurnControl",d:"每轮控制面 = 注册表 + 本轮取消令牌"},
+  ]},
+  {n:"pusa-core/src/strategy_scheduler.rs",k:"file",l:274,d:"自动化策略调度循环：每 60s 拉到期策略、抢锁、标记开始、以 ChatTurnRequest 调 run_chat_turn、按 Agent 终态收尾。",s:[
+    {t:"fn",n:"spawn_strategy_scheduler(ctx)",d:"主循环：拉到期→抢锁→mark_started+create_run→run_chat_turn→complete+mark_finished"},
+    {t:"fn",n:"strategy_exchange_system_hint(exchange)",d:"按交易所（OKX/Binance/Polyclaw）注入专属执行提示"},
+    {t:"fn",n:"compact_strategy_summary(text)",d:"折叠空白生成策略运行摘要"},
+    {t:"const",n:"STRATEGY_MAX_AGENT_STEPS=24 · SCHEDULER_INTERVAL_SECS=60",d:"步数帽与调度周期"},
+    {t:"const",n:"STRATEGY_AUTORUN_AUTHZ",d:"注入「用户已预先授权」段，跳过 CONFIRM 等待"},
+  ]},
+  {n:"pusa-core/src/schema.sql",k:"file",l:198,d:"核心 SQLite schema，共 11 张表（另有独立的代码索引库）。",s:[
+    {t:"table",n:"conversations",d:"会话；active_run_id 为会话级租约"},
+    {t:"table",n:"messages",d:"聊天消息 role/content，按会话级联删除"},
+    {t:"table",n:"agent_runs",d:"Agent 运行记录：status、model、client_turn_id 幂等键、心跳、取消标记、错误与耗时"},
+    {t:"table",n:"agent_run_steps",d:"每步计时与 token 指标（duration/cpu/io/block 与各 token 数）"},
+    {t:"table",n:"agent_tool_calls",d:"每次工具调用的 name/args/result/summary/duration"},
+    {t:"table",n:"conversation_events",d:"SSE 事件日志副本（会话内单调 seq，供断线续传）"},
+    {t:"table",n:"app_settings",d:"键值配置：system_prompt、OpenAI 配置、LLM 凭证 JSON、加密交易所凭证、装备技能"},
+    {t:"table",n:"agent_roles",d:"角色：name、system_prompt、is_active"},
+    {t:"table",n:"strategies",d:"策略定义：role_id、view、exchange、prompt、frequency_seconds、status、last/next_run_at、llm_model"},
+    {t:"table",n:"strategy_runs",d:"策略执行历史：status、起止时间、error、summary"},
+    {t:"table",n:"auth_account",d:"钱包本地账户缓存：地址、阿里云实例/IP、access/refresh token 及过期"},
+  ]},
+
+  {n:"pusa-core/src/agent/",k:"dir",d:"Agent 工具循环主引擎——全库最复杂的模块（mod.rs 约 2536 行）：提示词拼装、流式推理、工具并行/串行调度、子任务、幂等与取消。",c:[
+    {n:"agent/mod.rs",k:"file",l:2536,d:"Agent 主循环。run_agent_loop 建 client、读技能、构造 AgentCtx 后调 run_turn；run_turn 管理建 run→逐步 stream_step→XML 工具恢复→execute_step_tools 回灌→重复/上限收尾。",s:[
+      {t:"fn",n:"run_agent_loop(...)",d:"唯一 pub 入口：创建 HTTP client、读已装备技能、构造 AgentCtx、调 run_turn，错误兜底推 Error/Done"},
+      {t:"fn",n:"run_turn(ctx, req)",d:"主循环：建 run（幂等+租约）→注册取消→每步 stream_step→工具回灌→重复/上限检测收尾"},
+      {t:"fn",n:"stream_step(...)",d:"tokio::select! 并行跑流式请求与消费：reasoning/content 推思考面板、工具名推 ToolStart、15s 心跳、取消 250ms 响应"},
+      {t:"fn",n:"execute_step_tools(...)",d:"按 plan_regular_batches 分批：只读并行、write/edit/exec 栅栏串行、子任务 6 个一批并行"},
+      {t:"fn",n:"dispatch_regular_tool(...)",d:"原生 Read/Write/Edit/Grep/Glob 直调 tools；其余交 tools::dispatch_tool_call_with_terminal"},
+      {t:"fn",n:"run_spawn_subagent_tool / run_child_agent_turn",d:"子任务建独立会话、尽量落在 .pusa/worktrees/<slug>、复用父取消、结果截断 12000 字回灌"},
+      {t:"fn",n:"build_system_prompt(...)",d:"拼接 persona + 工具规则 + 已装备 SKILL.md + Multitask 提示"},
+      {t:"struct",n:"AgentCtx / RunHandle / RunGuard",d:"一轮共享上下文；RunGuard 的 Drop 异常退出时把 run 迁为 interrupted"},
+      {t:"struct",n:"TurnStream / StepStream",d:"会话内递增 seq、连续 delta 合并、按步批量落 conversation_events"},
+      {t:"fn",n:"plan_split_subtasks / TurnReadCache / ToolRepeatGuard",d:"长任务自动拆分、只读结果缓存、重复调用熔断"},
+      {t:"const",n:"MAX_AGENT_STEPS_CAP=256 · MAX_PARALLEL_SUBAGENTS=6",d:"步数帽、并行子任务上限等阈值"},
+    ]},
+  ]},
+
+  {n:"pusa-core/src/core/",k:"dir",d:"核心支撑模块：LLM 网关、数据库、技能市场、凭证加密、交易所资产、语义解析、文本兜底。通过 #[path] 挂在 crate 根。",c:[
+    {n:"core/db.rs",k:"file",l:2900,d:"SQLite 持久化与迁移：打开连接设 WAL/busy_timeout、建表、跑 7 个在线迁移；所有 CRUD 与状态机转换。",s:[
+      {t:"fn",n:"open_connection(path)",d:"打开库、include_str! schema.sql 建表并依次跑 7 个在线迁移"},
+      {t:"fn",n:"create_conversation / append_message",d:"会话与消息落库"},
+      {t:"fn",n:"create_agent_run(_idempotent) / transition_agent_run / heartbeat_agent_run",d:"run 创建（幂等）、状态迁移、心跳"},
+      {t:"fn",n:"claim_conversation_run / request_agent_run_cancel / recover_stale_agent_runs",d:"会话租约抢占、取消请求、僵尸 run 回收"},
+      {t:"fn",n:"append_conversation_events / conversation_events_after",d:"事件日志写入与按 seq 读取"},
+      {t:"fn",n:"start_agent_step / complete_agent_step / batch_complete_agent_tool_calls",d:"步骤与工具调用的计时/token 观测落库"},
+      {t:"fn",n:"list/create/update/delete_strategy · claim_strategy_run_lock",d:"策略与策略运行锁"},
+      {t:"fn",n:"get_or_create_credential_master_key_b64",d:"交易所凭证主密钥管理"},
+      {t:"fn",n:"migrate_auth_account_v2 等 7 个迁移",d:"旧库在线升级：auth/strategies/roles/run_state_machine 等"},
+    ]},
+    {n:"core/llm.rs",k:"file",l:1155,d:"LLM 统一网关：按厂商分发流式/非流式请求，解析 OpenAI SSE（reasoning、分片 tool_calls、UTF-8 跨块）与 Anthropic Messages。",s:[
+      {t:"fn",n:"stream_chat_with_tools(...)",d:"先 sanitize 消息，再按厂商分发 OpenAI / Anthropic 流式请求"},
+      {t:"fn",n:"stream_openai_chat_with_tools / parse_sse_line / collect_tool_call_deltas",d:"OpenAI SSE 解析：reasoning_content、分片 tool_calls 合并"},
+      {t:"fn",n:"complete_chat_text(...)",d:"非流式补全（两厂商），返回 assistant 纯文本"},
+      {t:"fn",n:"effective_llm_provider(stored, key)",d:"显式 Anthropic 或 sk-ant- 前缀自动切厂商"},
+      {t:"enum",n:"StreamPiece",d:"Content / Reasoning / ToolCallStart / Finish / Usage 统一流式片段"},
+      {t:"struct",n:"ModelToolCall",d:"统一工具调用 {id, name, arguments}"},
+      {t:"fn",n:"stream_total_timeout(mode)",d:"连接 10s / 空闲 100s / 长任务 600s，心跳 15s"},
+    ]},
+    {n:"core/anthropic.rs",k:"file",l:717,d:"Anthropic Messages 兼容网关：OpenAI tools/messages 转 Anthropic 格式，解析 content_block SSE 帧拼回工具调用。",s:[
+      {t:"fn",n:"stream_anthropic_messages_with_tools(...)",d:"流式调 Messages API，识别 HTML 误配并提示改 Base URL"},
+      {t:"fn",n:"openai_tools_to_anthropic / openai_messages_to_anthropic",d:"tools schema 与消息体（含图片、tool_result）转换"},
+      {t:"fn",n:"handle_anthropic_sse_data / finalize_tool_uses",d:"解析 content_block_start/delta、message_delta，拼回 ModelToolCall"},
+      {t:"fn",n:"complete_anthropic_messages(...)",d:"非流式补全，拼接所有 text block"},
+    ]},
+    {n:"core/skills.rs",k:"file",l:1103,d:"技能市场：聚合 ClawHub / SkillsMP / 腾讯 SkillHub 三源，搜索、安装、列举、卸载，含安全解压与 GitHub 目录下载。",s:[
+      {t:"fn",n:"search_market(query)",d:"三源聚合、去重、过滤、按 stars 排序"},
+      {t:"fn",n:"install_market_skill(source, id, name, url)",d:"按来源安装：ClawHub API / SkillsMP zip / GitHub"},
+      {t:"fn",n:"fetch_clawhub / fetch_tencent_skillhub / fetch_skillsmp",d:"各上游注册表抓取与搜索"},
+      {t:"fn",n:"install_zip_bytes / sanitized_archive_path",d:"安全解压与路径穿越防护"},
+      {t:"fn",n:"list_installed_skills / uninstall_installed_skill",d:"本地已安装技能列举与卸载"},
+    ]},
+    {n:"core/assets.rs",k:"file",l:1326,d:"交易所实时资产与成交历史：Binance / OKX 现货合约余额、持仓、估值、资金费、今日盈亏，HMAC 签名请求。",s:[
+      {t:"fn",n:"load_live_assets / load_live_asset_trade_history",d:"对外入口，按 exchange 分发 binance/okx"},
+      {t:"fn",n:"load_binance_assets / load_okx_assets",d:"拉取并汇总为 LiveAssetsDashboardDto（OKX 用 tokio::join! 并发）"},
+      {t:"fn",n:"sign_binance_query / okx_sign / binance_signed_get_json",d:"HMAC-SHA256 签名与带鉴权请求"},
+      {t:"fn",n:"fapi_connectivity_hints / redact_proxy_url",d:"fapi 连通性失败的代理/白名单提示与 URL 脱敏"},
+    ]},
+    {n:"core/credentials.rs",k:"file",l:188,d:"交易所凭证 AES-256-GCM 加解密与交易所推断。",s:[
+      {t:"enum",n:"CredentialExchange",d:"Binance / Okx / Polyclaw，含 from_str/as_str/app_settings_key"},
+      {t:"fn",n:"generate_master_key_b64()",d:"生成 32 字节随机主密钥"},
+      {t:"fn",n:"encrypt_envs_with_master_key_b64 / decrypt_...",d:"随机 nonce 的 AES-GCM 加解密，含版本/算法校验"},
+      {t:"fn",n:"exchange_from_working_dir(working_dir)",d:"由路径含 skills/binance|polyclaw 推断交易所"},
+    ]},
+    {n:"core/strategy_semantic.rs",k:"file",l:144,d:"策略构建器的流式语义解析：自然语言 → 策略 prompt，仅推 Content 增量忽略 reasoning。",s:[
+      {t:"fn",n:"stream_parse_strategy_prompt(...)",d:"流式调 Chat Completions 推给 tx"},
+      {t:"fn",n:"build_system_prompt(view) / build_user_message(req)",d:"按 radar/auto 视图拼提示词"},
+    ]},
+    {n:"core/system.rs",k:"file",l:70,d:"带 10 分钟缓存的公网 IP 查询（api.ip.sb），供交易所加白名单提示。",s:[
+      {t:"struct",n:"ServerIpCache + fetch()",d:"互斥缓存，失败不污染缓存"},
+    ]},
+    {n:"core/text_tools.rs",k:"file",l:526,d:"文本内 XML 工具调用兜底：从正文/思考恢复 Cursor/Claude 风格工具调用，判断「只写计划不动手」并追问。",s:[
+      {t:"fn",n:"parse_text_tool_calls(text)",d:"恢复 11 种已知 XML 工具调用为 ModelToolCall"},
+      {t:"fn",n:"looks_like_tool_markup / strip_tool_markup",d:"检测并剔除正文中的工具标记"},
+      {t:"fn",n:"user_requests_change / should_nudge_for_file_tools",d:"判断用户是否要求改代码、是否该追问强制用工具"},
+    ]},
+    {n:"core/chat.rs",k:"file",l:36,d:"对话入口薄封装，仅转调 agent::run_agent_loop。",s:[
+      {t:"fn",n:"run_chat_turn(...)",d:"转调 Agent 主循环，失败由 Agent 层推 Error/Done"},
+    ]},
+  ]},
+
+  {n:"pusa-core/src/tools/",k:"dir",d:"Agent 可调用的工具集：文件读写、ripgrep 搜索、终端快照、技能依赖、语义索引检索。",c:[
+    {n:"tools/mod.rs",k:"file",l:569,d:"工具注册表与统一分发：生成 12 个工具 schema，按名称分发到各实现。",s:[
+      {t:"fn",n:"openai_tool_schemas[_for_mode](...)",d:"生成 12 个工具 schema：Read/Write/Edit/Grep/Glob/semantic_search/exec_bash/search_skills/search_market_skills/install_skill/read_terminal_error/spawn_subagent"},
+      {t:"fn",n:"dispatch_tool_call[_with_terminal](...)",d:"统一分发：终端报错/语义搜索/shell/技能类；spawn_subagent 禁止普通分发"},
+    ]},
+    {n:"tools/file.rs",k:"file",l:729,d:"Claude Code 风格文件工具与受限 shell：带行号读取、整文件写入、精准替换、危险命令拦截。",s:[
+      {t:"fn",n:"read / write / edit",d:"带行号读取、整文件写入、精准替换，路径限制在项目/skills 目录内"},
+      {t:"fn",n:"exec_bash(command, working_dir, timeout_sec, envs)",d:"受限 shell：禁危险字符与 rm/mv/sudo，自动装 SKILL.md 依赖，超时封顶 120s"},
+      {t:"fn",n:"project_root / enriched_path / resolve_rg_binary",d:"项目根定位、补全 PATH、定位 rg"},
+      {t:"fn",n:"blocked_command / rewrite_rg_invocation",d:"命令安全拦截与 rg 绝对路径改写"},
+    ]},
+    {n:"tools/search.rs",k:"file",l:400,d:"Grep / Glob / 语义搜索：调 ripgrep 实现三种输出模式与分页。",s:[
+      {t:"fn",n:"grep(options) / glob(options)",d:"ripgrep 封装，content/files/count 模式与分页"},
+      {t:"fn",n:"semantic_search(query, max_results, key, base)",d:"转调 code_index 查询本地向量索引"},
+    ]},
+    {n:"tools/skill.rs",k:"file",l:784,d:"本地技能检索与依赖安装：扫描 SKILL.md、LLM 语义排序 + 词法兜底、按声明自动装依赖。",s:[
+      {t:"fn",n:"scan_all_local / expand_equipped_skills",d:"递归扫描含 SKILL.md 的目录、展开装备集合"},
+      {t:"fn",n:"search_skills(query, scope, equipped, ...)",d:"仅在已装备范围检索，LLM 语义排序失败回退词法"},
+      {t:"fn",n:"ensure_skill_deps_for_command",d:"exec_bash 前按 SKILL.md 声明自动装 npm/pip/cargo/shell 依赖，带进程内缓存"},
+    ]},
+    {n:"tools/exec_hint.rs",k:"file",l:139,d:"执行失败提示：回执出现 usage/unknown/退出码 127 时生成 [exec_hint] 建议先读技能 references。",s:[
+      {t:"fn",n:"hint_for_failure(command, working_dir, exec_result)",d:"生成提示，只提示不自动重试"},
+    ]},
+    {n:"tools/terminal_text.rs",k:"file",l:286,d:"终端快照解析：去 ANSI、抓 Rust/Python/JS 错误块，供 Agent 读取终端报错。",s:[
+      {t:"fn",n:"strip_ansi / tail_lines",d:"去控制序列、取末尾 N 行"},
+      {t:"fn",n:"extract_error_blocks / build_report",d:"按错误特征抓取错误块，无则回退尾部文本"},
+    ]},
+  ]},
+
+  {n:"pusa-core/src/code_index/",k:"dir",d:"工作区语义向量索引：后台增量分块 + embeddings，余弦相似度 Top-K 检索。",c:[
+    {n:"code_index/mod.rs",k:"file",l:141,d:"门面：回合开始后台触发增量索引，对外提供语义搜索。",s:[
+      {t:"fn",n:"kick_background_index(api_key, base)",d:"AtomicBool 防重入 + 全局 Mutex 的后台索引"},
+      {t:"fn",n:"semantic_search(query, max_results, key, base)",d:"query 向量化 → store::search_similar → Top N（默认 8，上限 20）"},
+    ]},
+    {n:"code_index/chunk.rs",k:"file",l:95,d:"文本分块：按行滑窗 80 行、重叠 16 行、单文件上限 512KB。",s:[
+      {t:"fn",n:"chunk_file(rel_path, content)",d:"滑窗切块并计算 SHA256"},
+      {t:"fn",n:"should_index_file(path)",d:"扩展名黑名单与大小过滤"},
+    ]},
+    {n:"code_index/embed.rs",k:"file",l:81,d:"Embeddings API：每批 64 条调 OpenAI 兼容 /embeddings。",s:[
+      {t:"fn",n:"embed_texts(texts, api_key, base, model)",d:"按 index 排序返回 Vec<Vec<f32>>"},
+    ]},
+    {n:"code_index/indexer.rs",k:"file",l:160,d:"增量扫描：列文件、删失效块、按 hash 跳过未变文件、写库。",s:[
+      {t:"fn",n:"run_incremental(root, api_key, base)",d:"增量索引主流程"},
+      {t:"fn",n:"list_text_files / walk_files",d:"优先 rg --files，跳过 .git/node_modules 等，失败回退递归"},
+    ]},
+    {n:"code_index/store.rs",k:"file",l:274,d:"向量索引存储：按工作区 hash 定位独立 SQLite，embedding 存 BLOB。",s:[
+      {t:"fn",n:"open_db(path)",d:"建 meta/files/chunks 三表"},
+      {t:"fn",n:"search_similar(db_path, query_vec, max)",d:"向量反序列化 + 余弦相似度 Top-K"},
+      {t:"const",n:"DEFAULT_EMBEDDING_MODEL",d:"text-embedding-3-small"},
+    ]},
+  ]},
+],
+
+ui: [
+  {n:"ui/src/lib.rs",k:"file",l:215,d:"UI crate 根：App 按 target_arch/feature 分流 WebAppShell / DesktopAppShell；静态资源挂载（favicon、字体、样式）；唯对外公开 shell 模块。",s:[
+    {t:"comp",n:"App",d:"根组件：wasm+web → WebAppShell，native → DesktopAppShell"},
+    {t:"comp",n:"WebAppShell",d:"Web 外壳：注入 toast/开发者模式/LLM 刷新等 context，渲染 Console + StatusBar + WebSettingsPage"},
+    {t:"fn",n:"serve_html_preview() / startup_config",d:"桌面 pusapreview:// 预览与多窗口共用配置"},
+    {t:"const",n:"STYLES_CSS / FAVICON / 字体资源",d:"asset! 静态资源挂载与 @font-face 注入"},
+  ]},
+  {n:"ui/src/shell/",k:"dir",d:"跨端共用控制台骨架：三栏布局、文件树/编辑器、搜索、设置、状态栏、主题与样式。",c:[
+    {n:"shell/console.rs",k:"file",l:10221,d:"全库最大文件：主界面骨架与交互总线——侧栏/中间栏/终端/聊天栏/消息发送/模态，视觉对齐 AnotherClaw 设计稿。",s:[
+      {t:"comp",n:"Console",d:"主界面骨架与交互总线"},
+      {t:"comp",n:"WebShellTitlebar / OpenAiSetupModal",d:"Web 标题条与未配置密钥弹窗（native 为空实现）"},
+      {t:"comp",n:"ChatComposerCe / ChatUserMessageEdit",d:"contenteditable 输入区与用户消息编辑包装"},
+      {t:"comp",n:"ChatTurnMeta / ChatUsageRow",d:"消息 token 用量元信息与明细"},
+    ]},
+    {n:"shell/files.rs",k:"file",l:5081,d:"侧栏文件树与中间栏各类预览窗格，统一 fs 桥接函数抹平 Web/native。",s:[
+      {t:"comp",n:"SidebarFileExplorer",d:"侧栏文件树（桌面浏览工作区，Web 提示不可用）"},
+      {t:"comp",n:"FileEditorPane / FileEditDiffPane",d:"文本编辑器与编辑 diff 视图"},
+      {t:"comp",n:"FileMdPreviewPane / FileHtmlPreviewPane / 图片/音频/PDF/STL/Office 预览",d:"各类文件预览窗格"},
+      {t:"fn",n:"fs_list_dir / fs_read_text / fs_write_text / fs_delete / fs_reveal_in_os",d:"统一 fs 桥接：native 调 desktop::files，其他返回空/错误"},
+    ]},
+    {n:"shell/plugins.rs",k:"file",l:1692,d:"扩展市场侧栏与详情、Open VSX 搜索、智能 UI，双 cfg 桥接安装/卸载/守护。",s:[
+      {t:"comp",n:"SidebarPluginMarket",d:"侧栏扩展市场（已安装 / Open VSX）"},
+      {t:"comp",n:"PluginDetailPane / PluginGlyph / PluginCard",d:"插件详情、图标兜底与卡片"},
+      {t:"fn",n:"安装/卸载/启动停止守护/搜索/智能UI生成 桥接",d:"native 真实现，Web 降级"},
+    ]},
+    {n:"shell/search.rs",k:"file",l:1821,d:"工作区内容搜索与批量替换：优先 rg，失败自实现遍历。",s:[
+      {t:"comp",n:"SidebarSearchPanel",d:"侧栏搜索面板（桌面扫文件，Web 不可用）"},
+      {t:"fn",n:"kick_search / run_search_stream / try_rg_stream",d:"搜索调度、流式结果、rg 优先"},
+      {t:"fn",n:"run_replace_all / replace_text_regex / apply_preserve_case",d:"批量替换与大小写保留"},
+    ]},
+    {n:"shell/model_provider_detail.rs",k:"file",l:792,d:"模型供应商详情与添加面板。",s:[
+      {t:"comp",n:"ProviderDetailPane",d:"名称/启用/Base URL/API 格式/Key/模型列表（连通测试/重命名/删除/单独启用）"},
+      {t:"comp",n:"AddProviderSheet / ModelRow",d:"预设一键预填或自定义；单个模型行"},
+    ]},
+    {n:"shell/status_bar.rs",k:"file",l:704,d:"底部状态栏：版本+更新状态、项目名/分支弹窗、当前文件路径。",s:[
+      {t:"comp",n:"StatusBar",d:"底栏组件"},
+      {t:"enum",n:"UpdateState",d:"Checking → Downloading{pct} → RestartReady / Failed 更新状态机"},
+      {t:"fn",n:"UpdateState::fetch / apply_and_restart",d:"GitHub Release 与 Velopack 两路更新"},
+    ]},
+    {n:"shell/syntax.rs + textmate.rs",k:"file",l:818,d:"代码语法高亮：按扩展名推断语言，native 用 TextMate grammar，失败回退内置分词。",s:[
+      {t:"fn",n:"language_from_path / highlight_file_html",d:"语言推断与生成已转义的 ac-syn-* HTML"},
+      {t:"fn",n:"try_highlight()",d:"fancy-regex 解析 TextMate（match/begin/end/include/captures）"},
+    ]},
+    {n:"shell/theme.rs + style.rs + toast.rs",k:"file",l:2212,d:"主题/字号持久化与 DOM 注入、Tailwind 类片段常量、全局 toast。",s:[
+      {t:"enum",n:"UiTheme / FontSize",d:"亮暗主题与字号"},
+      {t:"fn",n:"load/set/apply_dom/restore_on_launch",d:"主题与字号持久化写 html[data-theme]/[data-font-size]"},
+      {t:"struct",n:"ToastKind / ToastCtx",d:"show/success/error/warning/info 轻提示"},
+      {t:"comp",n:"ToastViewport",d:"顶部居中堆叠渲染，超时自动移除"},
+    ]},
+    {n:"shell/ 其他",k:"file",d:"browser.rs（WebBrowserPane 内嵌 iframe）、checkpoints_bridge.rs（快照/分叉门面）、settings_page.rs（设置整页）、llm_settings.rs（模型设置）、llm_enabled.rs / dev_mode.rs（偏好 context）、model_provider_detail.rs、search.rs 等。",s:[
+      {t:"fn",n:"checkpoints_bridge::available/capture_for_turn/revert_to",d:"native 真做快照，Web 降级不可用"},
+      {t:"comp",n:"SettingsNavShell",d:"左菜单+右内容设置页外壳（Web/桌面共用）"},
+      {t:"comp",n:"WebBrowserPane",d:"中间栏内嵌网页浏览（地址栏 + iframe）"},
+    ]},
+  ]},
+
+  {n:"ui/src/chat/",k:"dir",d:"对话与传输门面：facade 用 #[cfg] 三分支抹平 Web（HTTP+SSE）与 Desktop（进程内）差异。",c:[
+    {n:"chat/facade.rs",k:"file",l:632,d:"★ 通信分流核心：同名函数三个 cfg 分支——wasm 走 transport_wasm（HTTP+SSE）；native 直调 desktop::agent::runtime_ctx（进程内）；第三分支空兜底。",s:[
+      {t:"fn",n:"run_chat_turn<F>",d:"wasm 传 AbortSignal → post_chat_stream；native 传 Arc<ChatAbort> → desktop_chat_stream"},
+      {t:"fn",n:"api_base_url()（wasm）",d:"localStorage → same-origin mount_prefix → CLAW_SERVER_URL → :8787 回退"},
+      {t:"fn",n:"list_chat_models_from_v1_base / probe_v1_models_endpoint",d:"模型列表探测，wasm 用 gloo_net、native 用 reqwest"},
+      {t:"fn",n:"list_conversations / create_conversation / load_roles 等",d:"对话/技能/角色族均为三分支同名实现"},
+    ]},
+    {n:"chat/transport_wasm.rs",k:"file",l:439,d:"仅 wasm：post_chat_stream 读 fetch body 字节流解析 SSE，支持 AbortSignal；会话/技能/角色 API。",s:[
+      {t:"fn",n:"post_chat_stream()",d:"POST /v1/chat/stream，SSE 流式解析"},
+      {t:"fn",n:"fetch_/create_/update_/delete_ conversation 系列",d:"会话 CRUD"},
+      {t:"fn",n:"fetch_skill_market / install_skill / fetch_roles 等",d:"技能与角色 API"},
+    ]},
+    {n:"chat/ui.rs",k:"file",l:394,d:"本地 UI 状态模型（与 protocol 传输类型分离）：思考、步骤、工具状态与 token 用量。",s:[
+      {t:"enum",n:"ThinkingStatus / StepPhase / ToolStatus",d:"思考/步骤/工具状态"},
+      {t:"struct",n:"UiAgentThinking + from_agent_run_detail()",d:"从 run detail 构造本地思考模型"},
+      {t:"fn",n:"clear_thoughts_duplicating_answer / usage_breakdown",d:"思考块清洗与 token 分组百分比"},
+    ]},
+    {n:"chat/markdown.rs",k:"file",l:604,d:"Markdown → 消毒 HTML，代码块可交互（复制/运行）。",s:[
+      {t:"fn",n:"render_markdown_html()",d:"pulldown-cmark + ammonia 消毒"},
+      {t:"comp",n:"ChatMarkdownBody / ChatCodeBlock",d:"气泡正文与代码块组件"},
+    ]},
+    {n:"chat/thinking.rs",k:"file",l:806,d:"Agent 思考/工具步骤时间线（Cursor 式：步骤在上、回答在下）。",s:[
+      {t:"comp",n:"ChatThinkingPanel / ChatThinkingHydrator",d:"思考面板与从历史 run 补水"},
+    ]},
+    {n:"chat/composer_ce.rs",k:"file",l:1568,d:"contenteditable 输入区：DOM 桥接 JS，打字留在 DOM，仅插/删 chip 与提交时同步 Rust。",s:[
+      {t:"fn",n:"compose_user_payload()",d:"DOM 内容 + 附件组装请求体"},
+      {t:"fn",n:"ce_insert_chip / ce_insert_text / ce_clear / ce_take",d:"DOM 操作 API"},
+    ]},
+    {n:"chat/attachments.rs",k:"file",l:719,d:"待发送附件模型：路径/字节/文件/编辑器选区/终端选区/剪贴板图片转附件。",s:[
+      {t:"struct",n:"ChatPendingAttachment",d:"附件模型 + send_label/is_snippet/selection_header"},
+      {t:"fn",n:"parse_user_message_segments / attachment_from_editor_selection",d:"消息分段与选区转附件"},
+    ]},
+  ]},
+
+  {n:"ui/src/desktop/",k:"dir",d:"仅 native：本机 runtime、文件系统、终端 PTY、插件守护、快照分叉、窗口、Velopack 更新。整模块 cfg(feature=native, not(wasm32))。",c:[
+    {n:"desktop/agent.rs",k:"file",l:179,d:"进程内 RuntimeContext 与流式对话，不经 HTTP。",s:[
+      {t:"fn",n:"runtime_ctx()",d:"惰性全局 RuntimeContext（SQLite 在用户数据目录 AnotherClaw/wallets/<ns>/app.db）"},
+      {t:"fn",n:"desktop_chat_stream()",d:"tokio::spawn + mpsc 转发 SseFrame"},
+      {t:"struct",n:"ChatAbort",d:"先 cancel_conversation_run，2 秒超时再硬 abort"},
+    ]},
+    {n:"desktop/checkpoints.rs",k:"file",l:748,d:"工作区内容寻址快照与回撤分叉：sha256 对象库、增量复用、按「会话+轮次」绑定。",s:[
+      {t:"fn",n:"capture() / restore()",d:"内容寻址快照与破坏性还原"},
+      {t:"fn",n:"bind / checkpoint_for_message / save_fork / adopt_fork",d:"快照绑定与分叉元数据"},
+    ]},
+    {n:"desktop/plugins.rs",k:"file",l:2720,d:"扩展安装/卸载、Open VSX 搜索、常驻服务守护、智能 UI 生成与 `pusaplugin://` 反代。",s:[
+      {t:"fn",n:"list_installed_plugins / parse_extension_contributes",d:"扩展发现与 package.json 贡献点解析"},
+      {t:"fn",n:"install_plugin / uninstall_plugin / search_openvsx_extensions",d:"安装/卸载/搜索"},
+      {t:"fn",n:"daemon_start / daemon_stop / daemon_status",d:"插件常驻服务生命周期"},
+      {t:"fn",n:"load_smart_ui / generate_smart_ui",d:"智能 UI 生成与项目上下文扫描"},
+    ]},
+    {n:"desktop/terminal.rs",k:"file",l:1430,d:"本机 PTY 交互式 shell 与 xterm.js 真终端 UI。",s:[
+      {t:"fn",n:"spawn_interactive_shell()",d:"启动 PTY shell"},
+      {t:"comp",n:"DesktopTerminal",d:"多会话右 rail、ANSI 保留、键直通"},
+      {t:"fn",n:"read_active_terminal_tail()",d:"读取终端尾部供 AI 引用"},
+    ]},
+    {n:"desktop/files.rs",k:"file",l:1115,d:"偏好读写（主题/字号/模型/文件树状态）与文件系统 CRUD、Git 分支、扩展目录。",s:[
+      {t:"fn",n:"workspace_root / set_workspace_root / recent_project_dirs",d:"项目根目录与最近项目"},
+      {t:"fn",n:"list_dir / read_text_file / write_text_file / create_file / delete_entry",d:"文件系统 CRUD"},
+      {t:"fn",n:"git_head_status / git_branches / git_checkout",d:"Git 状态与分支切换"},
+    ]},
+    {n:"desktop/html_preview.rs + plugin_service.rs + office_convert.rs",k:"file",l:1610,d:"自定义协议资源服务：pusapreview:// 预览、pusaplugin:// 反代到 127.0.0.1 保同源；旧版 Office 预览转换。",s:[
+      {t:"fn",n:"serve_request()",d:"自定义协议资源服务，相对资源加载"},
+      {t:"fn",n:"frame_url(port)",d:"拼 pusaplugin://p<port>.localhost/"},
+      {t:"fn",n:"prepare_office_preview()",d:"doc→docx / ppt→pptx / xls 交 SheetJS"},
+    ]},
+    {n:"desktop/multi_window.rs + window.rs + chrome.rs",k:"file",l:936,d:"多窗口（回撤分叉另起 VirtualDom）、无边框窗口系统操作、自定义标题栏。",s:[
+      {t:"fn",n:"startup_config() / open_session_window()",d:"窗口配置与分叉窗口"},
+      {t:"fn",n:"drag_window / minimize_window / toggle_maximize / close_window",d:"无边框窗口操作（macOS/Windows）"},
+      {t:"comp",n:"NativeTitleBar",d:"红绿灯 spacer / Windows 最小化最大化关闭"},
+    ]},
+    {n:"desktop/updater.rs",k:"file",l:68,d:"Velopack 薄封装（全阻塞，需 spawn_blocking）。",s:[
+      {t:"fn",n:"manager / check / download / apply_and_restart / pending_restart",d:"检查更新、增量下载、应用重启"},
+    ]},
+    {n:"desktop/auth.rs",k:"file",l:404,d:"桌面根外壳 DesktopAppShell（无登录门禁）与桌面设置整页。",s:[
+      {t:"comp",n:"DesktopAppShell / DesktopSettingsPage",d:"桌面外壳与设置页"},
+    ]},
+  ]},
+
+  {n:"ui/src/web/",k:"dir",d:"仅 web：LLM 配置 API、localStorage 偏好、设置页、同源挂载前缀。",c:[
+    {n:"web/prefs.rs",k:"file",l:235,d:"聊天模型/模式/自定义模型/启用凭证/中间栏标签/文件树/主题字号偏好，全存 localStorage。",s:[
+      {t:"fn",n:"chat_model_get/set · ui_theme_get/set · font_size_get/set",d:"各类偏好读写"},
+    ]},
+    {n:"web/llm_config.rs",k:"file",l:99,d:"服务端 LLM 配置读写与多凭证增删改激活。",s:[
+      {t:"fn",n:"fetch_llm_config / save_llm_config",d:"GET/PUT /v1/llm/config"},
+      {t:"fn",n:"upsert/delete/activate_llm_credential",d:"多组凭证管理"},
+    ]},
+    {n:"web/settings.rs + origin.rs + auth.rs",k:"file",l:307,d:"Web 设置整页、同源挂载前缀识别、钱包登录已移除（token_get 恒 None）。",s:[
+      {t:"comp",n:"WebSettingsPage",d:"左菜单：通用/模型设置/版本信息"},
+      {t:"fn",n:"mount_prefix()",d:"识别 /proxy/i-{id} 挂载前缀，避免 404"},
+    ]},
+  ]},
+
+  {n:"ui/src/persona/mod.rs",k:"file",l:129,d:"人格提示词：Web 走 HTTP / native 直调 runtime，失败回退默认 prompt。",s:[
+    {t:"fn",n:"load_persona / save_persona_remote / polish_persona_remote",d:"读写与 LLM 润色（双端 cfg）"},
+    {t:"const",n:"DEFAULT_SYSTEM_PROMPT",d:"与 SQLite 默认插入一致的系统提示词"},
+  ]},
+  {n:"ui/src/ 顶层辅助",k:"file",d:"model_presets.rs（13 家供应商预设）、custom_chat_models.rs（自定义模型偏好）、icons.rs（13 个内嵌 SVG）、version.rs（版本号解析）。",s:[
+    {t:"const",n:"MODEL_PROVIDER_PRESETS",d:"OpenAI/Anthropic/智谱/DeepSeek/Kimi/百炼/硅基流动/OpenRouter/Ora/xAI/Groq/Ollama/LM Studio"},
+    {t:"fn",n:"app_version()",d:"状态栏/关于/更新检查共用版本号"},
+    {t:"fn",n:"parse_custom_chat_models_json()",d:"兼容旧格式的自定义模型 JSON 解析"},
+  ]},
+],
+
+entries: [
+  {n:"web/src/main.rs",k:"file",l:6,d:"Web/WASM 入口：dioxus::launch(ui::App)，UI 完全复用 ui crate。",s:[
+    {t:"fn",n:"main()",d:"LaunchBuilder::new().launch(App)；same-origin-api feature 由 web/Cargo.toml 透传"},
+  ]},
+  {n:"desktop/src/main.rs",k:"file",l:115,d:"桌面入口：Velopack 首行初始化 → panic 日志 → 图标解码 → 配置窗口 → launch，macOS 设置 Dock 图标。",s:[
+    {t:"fn",n:"main()",d:"首行 VelopackApp::build().run()；LaunchBuilder 配 startup_config + 窗口回调 launch(App)"},
+    {t:"fn",n:"install_release_panic_log()",d:"release 无控制台时把 panic 写 %LOCALAPPDATA%/AnotherClaw/crash.log"},
+    {t:"fn",n:"load_window_icon_pixels()",d:"解码 app-icon.png 为 RGBA 供 tao 复用"},
+    {t:"fn",n:"set_macos_dock_icon()",d:"objc2 AppKit 设置 NSApplication 图标与 Dock tile"},
+  ]},
+  {n:"server/src/main.rs",k:"file",l:978,d:"Axum HTTP + SSE 服务：RuntimeContext + 策略调度线程 + 约 40 条路由，默认监听 127.0.0.1:8787。",s:[
+    {t:"fn",n:"main()",d:"初始化 tracing → 读 DATABASE_PATH/OPENAI_API_KEY → RuntimeContext::open → 启动策略调度 → CORS → Router → axum::serve"},
+    {t:"fn",n:"chat_stream()",d:"SSE：临时凭证注入 → 双层 spawn 调 run_chat_turn_with_client_headers → SseFrame 转 Event(id=seq,data) 推流"},
+    {t:"fn",n:"strategy_events_sse()",d:"broadcast 转 SSE，Lagged 时注入 Resync 事件让客户端全量拉取"},
+    {t:"fn",n:"strategies_semantic_parse()",d:"SSE：策略 prompt 流式生成"},
+    {t:"fn",n:"health / about_info / llm_* / persona_* / roles_*",d:"健康检查、关于、LLM 配置凭证、人格与角色路由"},
+    {t:"fn",n:"chat_conversations_* / chat_agent_run_*",d:"会话 CRUD、消息、run 详情/取消、事件续传、活跃 run"},
+    {t:"fn",n:"skills_* / credentials_* / assets_*",d:"技能市场装备、交易所凭证、实盘资产路由"},
+  ]},
+],
+
+content: [
+  {n:"applications/",k:"content",d:"外部应用安装目录（不进 Cargo workspace）。市场应用 git clone --depth 1 到子目录，写 .pusa-plugin.json 安装元数据与 .pusa-smart-ui.json 动作面板缓存。",c:[
+    {n:"applications/Wechatsync/",k:"content",d:"多平台文章同步（头条/WordPress/知乎/掘金/CSDN 等），智能 UI 提供 pnpm install/dev/build 等命令。"},
+    {n:"applications/multi-publisher/",k:"content",d:"Markdown → 微信公众号/知乎/掘金等 20+ 平台 CLI，12 套主题；智能 UI 提供 npm install/dev/build/render-preview 等。"},
+  ]},
+  {n:"extensions/",k:"content",d:"内置官方插件/VS Code 扩展（dev 扫描，正式包严禁入包，check-bundle-clean 兜底）。manifest.json 支持 entry/runtime/commands/can_daemon/daemon_port/health_check。",c:[
+    {n:"extensions/ms-python.python/",k:"content",d:"Open VSX 安装的 Python 扩展 + .pusa-grammars.json 提供语法贡献（IntelliSense/调试/lint/格式化）。"},
+    {n:"extensions/temu-product-selector/",k:"content",d:"跨境选品助手：selector.py 按销量/评论/评分筛选 Temu 商品；常驻服务端口 18260（/health、/select）。"},
+    {n:"extensions/factory-erp-ai/",k:"content",d:"工厂 ERP · PCB 拼版：基于 SQL Server 订单明细自动算拼版模数/利用率/需板数；常驻服务端口 18270（/api/panelize、/api/nl）。"},
+  ]},
+  {n:"skills/",k:"content",d:"Agent 技能包目录（SKILL.md）。dev 期下载/读取项目根 skills/，正式包落用户数据目录 AnotherClaw/skills；当前仓库为空。"},
+  {n:"protocol / shared / ui / web / desktop / server",k:"config",d:"六个 Cargo workspace 成员（根 Cargo.toml members）；pusa-core 独立 workspace 不入 members。"},
+  {n:"vendor/pusa-core/",k:"content",d:"预编译闭源核心 cdylib：按 target triple 分目录（aarch64-apple-darwin/libpusa_core.dylib、x86_64-pc-windows-msvc/pusa_core.dll），随开源仓发布。"},
+  {n:"dist / data / patches / site / docs",k:"content",d:"dist：历史构建产物与核心 tar.gz；data：server.db 等运行数据；patches：vendored dioxus/blitz crate；site：GitHub Pages 官网；docs：商业计划书与移植提示词。"},
+  {n:"根目录配置",k:"config",d:"Cargo.toml（workspace + release profile）、Dioxus.toml（打包配置/图标/签名）、AGENTS.md（Dioxus 0.7 约定）、CODE_STRUCTURE.md（原始结构文档）、README.md（启动与发版）、justfile（命令入口）、package.json（Tailwind v4）。"},
+],
+
+scripts: [
+  {n:"构建 / 运行",k:"dir",d:"justfile 常用命令：just web / server / desktop / desktop-mac / desktop-windows / release-mac / release-windows / db-clear / push。scripts/web.sh 用 nginx 8080 反代 /v1 同源避 CORS。",c:[
+    {n:"scripts/web.sh · server.sh · desktop.sh/.ps1",k:"file",d:"分别启动 Web（nginx + dx）、API 服务、桌面热重载。"},
+    {n:"scripts/pull.sh/.ps1 · push.sh/.ps1 · version.sh/.ps1",k:"file",d:"同时操作 pusa 与私有 pusa-core 仓库的版本与同步。"},
+  ]},
+  {n:"核心打包 / 嵌入",k:"dir",d:"pusa-core-pack.ps1 打包闭源核心；ensure-pusa-core 在源码更新时自动重打包；embed-pusa-core-macos/windows 把 dylib/DLL 拷入 bundle。",c:[
+    {n:"scripts/pusa-core-pack.ps1 · ensure-pusa-core.sh/.ps1",k:"file",d:"核心打包与自动重打包。"},
+    {n:"scripts/embed-pusa-core-macos.sh · -windows.ps1",k:"file",d:"拷 dylib 进 .app/Contents/MacOS/ 或 DLL 进 desktop/bundle-resources/。"},
+  ]},
+  {n:"桌面打包 / Velopack / 签名",k:"dir",d:"desktop-mac.sh / desktop-windows.ps1 默认走 Velopack 出 full+delta nupkg 与 releases.<channel>.json；签名公证由 vpk 或 Azure Trusted Signing 完成。",c:[
+    {n:"scripts/velopack-common.sh · vepack-pack-mac.sh · -windows.ps1",k:"file",d:"Velopack 通道配置、full/delta 包与发布元数据。"},
+    {n:"scripts/macos-sign-notarize.sh · windows-sign.ps1",k:"file",d:"Developer ID + notarytool；Azure Trusted Signing（凭证 .env.signing）。"},
+    {n:"scripts/check-bundle-clean.sh/.ps1",k:"file",d:"阻断 extensions/skills 被打进正式包。"},
+  ]},
+  {n:"发布 / 数据库",k:"dir",d:"release-mac.sh / release-windows.ps1 打 tag + vpk upload github；update-desktop-release-notes 生成双平台下载按钮；db-clear.sh 清空 data/。",c:[
+    {n:"scripts/release-mac.sh · release-windows.ps1",k:"file",d:"发版：检测 Velopack 产物走 vpk upload --merge，否则 gh release upload。"},
+    {n:"scripts/db-clear.sh",k:"file",d:"清空 data/（需先停服务）。"},
+  ]},
+  {n:"docker/",k:"config",d:"Dockerfile.server（node+uv/python，BIND_ADDR=0.0.0.0:8787）、Dockerfile.web（nginx 反代 /v1 同源）、docker-compose.yml（server/web/watchtower 三服务）。"},
+],
+
+flow: [
+  {n:"① 聊天数据流",k:"dir",d:"从 UI 输入到 Agent 执行与事件回放的完整链路。",c:[
+    {n:"Web 路径",k:"content",d:"Console → chat/facade.rs (wasm) → transport_wasm::post_chat_stream → POST /v1/chat/stream (server) → shared → FFI → pusa-core run_chat_turn → agent::run_agent_loop → LLM SSE → SseFrame 推回 UI。"},
+    {n:"Desktop 路径",k:"content",d:"Console → chat/facade.rs (native) → desktop/agent::desktop_chat_stream → runtime_ctx（进程内 RuntimeContext）→ 同一 pusa-core 逻辑，不经 HTTP。"},
+    {n:"断线续传",k:"content",d:"每个 SseFrame 带会话内单调 seq 并落 conversation_events；前端用 Last-Event-ID / after_seq 经 /v1/chat/conversations/:id/events 续传。"},
+    {n:"取消",k:"content",d:"ChatAbort → cancel_conversation_run → RunRegistry 进程内令牌 + DB cancel_requested 双标记，server 跨进程亦生效。"},
+  ]},
+  {n:"② Agent 工具循环",k:"dir",d:"run_turn 每步：stream_step 流式推理（思考面板 + ToolStart）→ XML 工具恢复 → execute_step_tools 分批（只读并行 / 写操作栅栏串行 / 子任务 6 个一批）→ 结果回灌 → 重复/上限检测收尾。",c:[
+    {n:"工具集",k:"content",d:"Read/Write/Edit/Grep/Glob（原生直调）、semantic_search（代码索引）、exec_bash（受限 shell + 依赖自动装）、技能工具、read_terminal_error、spawn_subagent。"},
+    {n:"Multitask",k:"content",d:"子任务在 .pusa/worktrees/<slug> git worktree 独立运行，复用父取消信号，结果截断 12000 字回灌。"},
+  ]},
+  {n:"③ 策略自动化",k:"dir",d:"main → spawn_strategy_scheduler → FFI → 核心每 60s 扫到期策略 → 抢锁 → mark_started + create_run → 以 ChatTurnRequest 调 run_chat_turn → complete + mark_finished；变更经 event pump → broadcast → /v1/strategies/events SSE 推 UI（替代轮询）。"},
+  {n:"④ 技能 / 插件 / 智能 UI",k:"dir",d:"技能市场三源聚合安装到 AnotherClaw/skills，装备后 SKILL.md 注入 Agent system prompt；插件来自 Open VSX / manifest.json 声明 can_daemon 的常驻服务经 pusaplugin:// 反代；plugin_smart_ui_generate 依据项目摘要生成可执行动作面板 JSON。"},
+  {n:"⑤ 数据与持久化",k:"dir",d:"核心 11 张 SQLite 表存于 data/server.db（Web）或用户数据目录 AnotherClaw/wallets/<ns>/app.db（桌面）；代码索引用独立 SQLite（workspace hash 定位）；交易所凭证 AES-GCM 加密存 app_settings。"},
+  {n:"⑥ 更新与发布",k:"dir",d:"桌面用 Velopack 增量更新：状态栏 Checking → 后台静默下载（delta 优先）→ RestartReady 点击退出应用并重启；非 Velopack 安装走 GitHub Release API 跳发布页。CI pages.yml 部署 site/ 官网。"},
+],
+};
+
+/* ============================ 渲染与交互 ============================ */
+function symHTML(s){
+  const tagClass = {fn:'fn',struct:'struct',comp:'comp',enum:'enum',table:'table',const:'const'}[s.t]||'fn';
+  const label = {fn:'fn',struct:'struct',comp:'component',enum:'enum',table:'table',const:'const'}[s.t]||s.t;
+  return `<div class="sym"><div><span class="stag ${tagClass}">${label}</span><span class="sig">${esc(s.n)}</span></div><div class="sdesc">${esc(s.d)}</div></div>`;
+}
+function esc(t){return String(t).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
+
+function renderNode(node){
+  const det=document.createElement('details');det.className='node';det.open=false;
+  const sum=document.createElement('summary');
+  const kindLabel={dir:'DIR',file:'FILE',config:'CONFIG',content:'CONTENT'}[node.k]||node.k;
+  const ico=node.k==='dir'?'📁':node.k==='content'?'📦':node.k==='config'?'⚙️':'📄';
+  sum.innerHTML=`<span class="arrow">▶</span><span class="ico">${ico}</span><span class="name">${esc(node.n)}</span>`+
+    `<span class="kind ${node.k}">${kindLabel}</span>`+(node.l?`<span class="lines">${node.l} 行</span>`:'');
+  det.appendChild(sum);
+  const body=document.createElement('div');body.className='node-body';
+  body.innerHTML=`<p class="desc">${esc(node.d||'')}</p>`;
+  if(node.s&&node.s.length){const grid=document.createElement('div');grid.className='symbols';grid.innerHTML=node.s.map(symHTML).join('');body.appendChild(grid);}
+  if(node.c&&node.c.length){node.c.forEach(c=>body.appendChild(renderNode(c)));}
+  det.appendChild(body);
+  return det;
+}
+
+for(const [key,arr] of Object.entries(DATA)){
+  const host=document.getElementById('tree-'+key);
+  if(!host)continue;
+  arr.forEach(n=>host.appendChild(renderNode(n)));
+}
+
+/* 展开 / 折叠 */
+function setAll(open){
+  document.querySelectorAll('#tree-protocol details.node, #tree-shared details.node, #tree-core details.node, #tree-ui details.node, #tree-entries details.node, #tree-content details.node, #tree-scripts details.node, #tree-flow details.node')
+    .forEach(d=>d.open=open);
+}
+document.getElementById('expandAll').onclick=()=>setAll(true);
+document.getElementById('collapseAll').onclick=()=>setAll(false);
+
+/* 搜索过滤（按名称 + 说明 + 符号），命中即高亮并展开祖先 */
+const search=document.getElementById('search');
+function highlight(el,q){
+  if(!el)return;
+  const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+  const nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);
+  nodes.forEach(t=>{
+    const text=t.nodeValue,low=text.toLowerCase();
+    if(low.indexOf(q)===-1)return;
+    const frag=document.createDocumentFragment();
+    let from=0,at;
+    while((at=low.indexOf(q,from))!==-1){
+      if(at>from)frag.appendChild(document.createTextNode(text.slice(from,at)));
+      const mark=document.createElement('mark');
+      mark.textContent=text.slice(at,at+q.length);
+      frag.appendChild(mark);
+      from=at+q.length;
+    }
+    if(from<text.length)frag.appendChild(document.createTextNode(text.slice(from)));
+    t.parentNode.replaceChild(frag,t);
+  });
+}
+search.addEventListener('input',()=>{
+  const q=search.value.trim().toLowerCase();
+  const nodes=[...document.querySelectorAll('details.node')];
+  // 先复原：移除 mark（用文本替换）
+  document.querySelectorAll('mark').forEach(m=>{m.replaceWith(document.createTextNode(m.textContent));});
+  if(!q){nodes.forEach(n=>n.classList.remove('hidden'));return;}
+  // 顶层 section 内的节点逐个判定
+  nodes.forEach(n=>{
+    // 子先于父处理：用逆序
+  });
+  [...nodes].reverse().forEach(n=>{
+    const selfMatch=n.querySelector(':scope > summary').textContent.toLowerCase().includes(q)||
+                   (n.querySelector(':scope > .node-body > p.desc')?.textContent.toLowerCase().includes(q))||
+                   n.querySelector(':scope > .node-body > .symbols')?.textContent.toLowerCase().includes(q);
+    const childVisible=[...n.querySelectorAll(':scope > .node-body > details.node')].some(c=>!c.classList.contains('hidden'));
+    if(selfMatch||childVisible){
+      n.classList.remove('hidden');n.open=true;
+      if(selfMatch){
+        highlight(n.querySelector(':scope > summary'),q);
+        highlight(n.querySelector(':scope > .node-body > p.desc'),q);
+        highlight(n.querySelector(':scope > .node-body > .symbols'),q);
+      }
+    } else n.classList.add('hidden');
+  });
+});
+</script>
+</body>
+</html>

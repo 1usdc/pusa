@@ -170,6 +170,9 @@ pub fn load() -> UiTheme {
 
 /// 写入 `html[data-theme]`（WebView / 浏览器）。
 pub fn apply_dom(theme: UiTheme) {
+    // 插件页面（`pusaplugin://` 内嵌页）通过代理读取这个值来决定亮/暗。
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    crate::desktop::plugin_service::set_current_theme(theme.as_attr());
     let attr = theme.as_attr();
     let js = format!(
         r#"(() => {{

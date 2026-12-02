@@ -19,20 +19,19 @@ use crate::icons::AiOutlineVerticalAlignBottom;
 use crate::shell::style::{
     AUDIO_CARD, AUDIO_EL, AUDIO_ERROR, AUDIO_META, AUDIO_PANE, AUDIO_PLAY, AUDIO_STAGE,
     AUDIO_TITLE, AUDIO_TRACK, AUDIO_TRACK_FILL, CTX_BACKDROP, CTX_ITEM, CTX_ITEM_DANGER, CTX_MENU,
-    FILES_ACTION, FILES_EMPTY, FILES_EMPTY_ERROR, FILES_PANEL, FILES_ROW_CHEVRON, FILES_ROW_ICON,
-    FILES_ROW_NAME, FS_CTX_MENU, FS_CTX_SEP, MD_PREVIEW_PANE, MD_PREVIEW_SCROLL, PREVIEW_CHIP,
-    PREVIEW_DEVICE, PREVIEW_DEVICE_BODY, PREVIEW_DEVICE_SLOT, PREVIEW_DRAWER,
-    PREVIEW_DRAWER_MASK, PREVIEW_DRAWER_TITLE, PREVIEW_FAB, PREVIEW_FAB_BALL,
-    PREVIEW_FAB_BALL_SECONDARY, PREVIEW_FRAME, PREVIEW_FRAME_FILL, PREVIEW_IMAGE, PREVIEW_MODEL,
-    PREVIEW_MODEL_NAME, PREVIEW_MODEL_SIZE, PREVIEW_PANE, PREVIEW_PANE_SELECTABLE,
-    PREVIEW_PHONE_BAR, PREVIEW_RESIZE_MASK, PREVIEW_STAGE, PREVIEW_STAGE_IMAGE,
-    PREVIEW_STAGE_MOBILE, PREVIEW_STAGE_PAPER, DIFF, DIFF_HEADER, DIFF_HEADING, DIFF_TITLE,
-    DIFF_SUBTITLE, DIFF_PATH, DIFF_STATS, DIFF_STAT_ADD, DIFF_STAT_DEL, DIFF_OPEN_BTN, DIFF_INLINE,
-    DIFF_INLINE_BODY, DIFF_LINE, DIFF_LN, DIFF_MARK, DIFF_TEXT, EDITOR, EDITOR_TOOLBAR,
-    EDITOR_ACTIONS, EDITOR_DIRTY, EDITOR_SAVE_NOTICE, EDITOR_ERROR, EDITOR_LOADING, EDITOR_SCROLL,
-    EDITOR_CODE, EDITOR_GUTTER, EDITOR_LN, EDITOR_SURFACE, EDITOR_FIND_MARKS, EDITOR_HIGHLIGHT,
-    EDITOR_TEXTAREA, FIND, FIND_ROW, FIND_TOGGLE, FIND_SPACER, FIND_INPUT_WRAP, FIND_INPUT,
-    FIND_OPT, FIND_ACTIONS, FIND_COUNT, FIND_BTN,
+    DIFF, DIFF_HEADER, DIFF_HEADING, DIFF_INLINE, DIFF_INLINE_BODY, DIFF_LINE, DIFF_LN, DIFF_MARK,
+    DIFF_OPEN_BTN, DIFF_PATH, DIFF_STATS, DIFF_STAT_ADD, DIFF_STAT_DEL, DIFF_SUBTITLE, DIFF_TEXT,
+    DIFF_TITLE, EDITOR, EDITOR_ACTIONS, EDITOR_CODE, EDITOR_DIRTY, EDITOR_ERROR, EDITOR_FIND_MARKS,
+    EDITOR_GUTTER, EDITOR_HIGHLIGHT, EDITOR_LN, EDITOR_LOADING, EDITOR_SAVE_NOTICE, EDITOR_SCROLL,
+    EDITOR_SURFACE, EDITOR_TEXTAREA, EDITOR_TOOLBAR, FILES_ACTION, FILES_EMPTY, FILES_EMPTY_ERROR,
+    FILES_PANEL, FILES_ROW_CHEVRON, FILES_ROW_ICON, FILES_ROW_NAME, FIND, FIND_ACTIONS, FIND_BTN,
+    FIND_COUNT, FIND_INPUT, FIND_INPUT_WRAP, FIND_OPT, FIND_ROW, FIND_SPACER, FIND_TOGGLE,
+    FS_CTX_MENU, FS_CTX_SEP, MD_PREVIEW_PANE, MD_PREVIEW_SCROLL, PREVIEW_CHIP, PREVIEW_DEVICE,
+    PREVIEW_DEVICE_BODY, PREVIEW_DEVICE_SLOT, PREVIEW_FRAME, PREVIEW_FRAME_FILL, PREVIEW_IMAGE,
+    PREVIEW_MENU_MASK, PREVIEW_MODEL, PREVIEW_MODEL_MENU, PREVIEW_MODEL_NAME, PREVIEW_MODEL_SIZE,
+    PREVIEW_PANE, PREVIEW_PANE_SELECTABLE, PREVIEW_RESIZE_MASK, PREVIEW_STAGE,
+    PREVIEW_STAGE_IMAGE, PREVIEW_STAGE_MOBILE, PREVIEW_STAGE_PAPER, PREVIEW_TOOLBAR,
+    PREVIEW_TOOL_GROUP, PREVIEW_TOOL_WRAP,
 };
 
 /// 目录项（跨平台 DTO）。
@@ -678,7 +677,10 @@ fn html_preview_apply_resize(drag: HtmlPreviewResizeDrag, x: f64, y: f64) -> (i3
 #[derive(Clone, PartialEq)]
 pub enum HtmlPreviewFrame {
     #[cfg_attr(target_os = "windows", allow(dead_code))]
-    #[cfg_attr(not(all(feature = "native", not(target_arch = "wasm32"))), allow(dead_code))]
+    #[cfg_attr(
+        not(all(feature = "native", not(target_arch = "wasm32"))),
+        allow(dead_code)
+    )]
     Url(String),
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     SrcDoc(String),
@@ -841,6 +843,101 @@ pub fn count_text_lines(text: &str) -> usize {
     }
 }
 
+/// 可视列数上限：超长单行（压缩产物、base64）不再继续撑宽，避免生成几万 px 的图层。
+const MAX_VISUAL_COLS: usize = 4096;
+
+/// 字符占几个可视列：组合符/零宽符 0，东亚宽字符与 emoji 2，其余 1。
+fn cell_width(ch: char) -> usize {
+    let c = ch as u32;
+    // 组合附加符、零宽空格/方向标记、变体选择符、半连字（ZWJ）不占位。
+    if (0x0300..=0x036F).contains(&c)
+        || (0x200B..=0x200F).contains(&c)
+        || (0x2060..=0x2064).contains(&c)
+        || (0xFE00..=0xFE0F).contains(&c)
+    {
+        return 0;
+    }
+    const WIDE: &[(u32, u32)] = &[
+        (0x1100, 0x115F),
+        (0x231A, 0x231B),
+        (0x23E9, 0x23EC),
+        (0x25FD, 0x25FE),
+        (0x2614, 0x2615),
+        (0x2648, 0x2653),
+        (0x267F, 0x267F),
+        (0x2693, 0x2693),
+        (0x26A1, 0x26A1),
+        (0x26AA, 0x26AB),
+        (0x26BD, 0x26BE),
+        (0x26C4, 0x26C5),
+        (0x26CE, 0x26CE),
+        (0x26D4, 0x26D4),
+        (0x26EA, 0x26EA),
+        (0x26F2, 0x26F3),
+        (0x26F5, 0x26F5),
+        (0x26FA, 0x26FA),
+        (0x26FD, 0x26FD),
+        (0x2705, 0x2705),
+        (0x270A, 0x270B),
+        (0x2728, 0x2728),
+        (0x274C, 0x274C),
+        (0x274E, 0x274E),
+        (0x2753, 0x2755),
+        (0x2757, 0x2757),
+        (0x2795, 0x2797),
+        (0x27B0, 0x27B0),
+        (0x27BF, 0x27BF),
+        (0x2B1B, 0x2B1C),
+        (0x2B50, 0x2B50),
+        (0x2B55, 0x2B55),
+        (0x2E80, 0x303E),
+        (0x3041, 0x33FF),
+        (0x3400, 0x4DBF),
+        (0x4E00, 0x9FFF),
+        (0xA000, 0xA4CF),
+        (0xAC00, 0xD7A3),
+        (0xF900, 0xFAFF),
+        (0xFE10, 0xFE19),
+        (0xFE30, 0xFE6F),
+        (0xFF00, 0xFF60),
+        (0xFFE0, 0xFFE6),
+        (0x1F004, 0x1F004),
+        (0x1F0CF, 0x1F0CF),
+        (0x1F18E, 0x1F18E),
+        (0x1F191, 0x1F19A),
+        (0x1F200, 0x1F2FF),
+        (0x1F300, 0x1F64F),
+        (0x1F680, 0x1F6FF),
+        (0x1F900, 0x1F9FF),
+        (0x1FA70, 0x1FAFF),
+        (0x20000, 0x2FFFD),
+        (0x30000, 0x3FFFD),
+    ];
+    if WIDE.iter().any(|(lo, hi)| c >= *lo && c <= *hi) {
+        2
+    } else {
+        1
+    }
+}
+
+/// 最长一行的可视列数（tab 按 4 格对齐，行尾 `\r` 忽略）。
+pub fn max_visual_cols(text: &str) -> usize {
+    let mut best = 0usize;
+    let mut col = 0usize;
+    for ch in text.chars() {
+        match ch {
+            '\n' => {
+                best = best.max(col);
+                col = 0;
+            }
+            '\r' => {}
+            '\t' => col += 4 - (col % 4),
+            c => col += cell_width(c),
+        }
+    }
+    best.max(col).clamp(1, MAX_VISUAL_COLS)
+}
+
 /// 将工具参数中的相对路径解析为工作区内路径（绝对路径原样返回）。
 pub fn fs_resolve_tool_path(path: &str) -> String {
     let trimmed = path.trim();
@@ -963,7 +1060,150 @@ fn fs_open_dirs(root: &str, expanded: &HashSet<String>) -> HashSet<String> {
 
 /// 桌面端文件树自动轮询间隔（与状态栏工作区轮询同量级）。
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-const FS_TREE_POLL_MS: u64 = 800;
+pub(crate) const FS_TREE_POLL_MS: u64 = 800;
+
+/// 已打开文件的磁盘指纹：只比大小与修改时间，不读内容。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FsFileStamp {
+    pub size: u64,
+    pub mtime_ns: i64,
+}
+
+/// 「取不到指纹」与「还没登记」都用它表示；真实文件的 mtime_ns 不会为负。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+const FS_STAMP_MISSING: FsFileStamp = FsFileStamp {
+    size: 0,
+    mtime_ns: -1,
+};
+
+/// 已打开文件的磁盘指纹（大小 + mtime），桌面端轮询用。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+pub fn fs_file_stamp(path: &str) -> Option<FsFileStamp> {
+    crate::desktop::files::file_stamp(Path::new(path))
+        .map(|(size, mtime_ns)| FsFileStamp { size, mtime_ns })
+}
+
+/// 已打开文件相对登记的指纹是否发生了变动（只读比对，不改任何状态）。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+pub fn fs_open_files_changed(paths: &[String], stamps: &HashMap<String, FsFileStamp>) -> bool {
+    paths.iter().any(|path| {
+        let fresh = fs_file_stamp(path).unwrap_or(FS_STAMP_MISSING);
+        stamps.get(path).copied().unwrap_or(FS_STAMP_MISSING) != fresh
+    })
+}
+
+/// 用磁盘现状刷新已打开文件的草稿；返回磁盘发生变动的路径。
+///
+/// 首次见到某个路径只登记指纹 —— 内容已由各自的加载效应取过，别重复读盘。
+/// 有未保存修改（`dirty`）的文件只更新指纹，绝不覆盖草稿。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+pub fn fs_sync_open_files(
+    paths: &[String],
+    stamps: &mut HashMap<String, FsFileStamp>,
+    drafts: &mut HashMap<String, String>,
+    baselines: &mut HashMap<String, String>,
+    dirty: &HashSet<String>,
+    load_errors: &mut HashMap<String, String>,
+) -> Vec<String> {
+    let mut changed = Vec::new();
+    for path in paths {
+        let fresh = fs_file_stamp(path).unwrap_or(FS_STAMP_MISSING);
+        let Some(prev) = stamps.get(path).copied() else {
+            stamps.insert(path.clone(), fresh);
+            continue;
+        };
+        if prev == fresh {
+            continue;
+        }
+        stamps.insert(path.clone(), fresh);
+        changed.push(path.clone());
+        if !dirty.contains(path) {
+            reload_open_file(path, drafts, baselines, load_errors);
+        }
+    }
+    let open: HashSet<&str> = paths.iter().map(String::as_str).collect();
+    stamps.retain(|path, _| open.contains(path.as_str()));
+    changed
+}
+
+/// 重新读盘并把它当作新的基线；只有已经在草稿 / 错误表里注册过的路径才处理。
+/// 纯预览标签不在此伪造草稿，由面板自己按 revision 重读。
+/// 调用方保证路径不在 `dirty` 里，所以这里不必担心覆盖未保存的修改。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+fn reload_open_file(
+    path: &str,
+    drafts: &mut HashMap<String, String>,
+    baselines: &mut HashMap<String, String>,
+    load_errors: &mut HashMap<String, String>,
+) {
+    if !drafts.contains_key(path) && !load_errors.contains_key(path) {
+        return;
+    }
+    match fs_read_text(path) {
+        Ok(content) => {
+            load_errors.remove(path);
+            baselines.insert(path.to_string(), content.clone());
+            drafts.insert(path.to_string(), content);
+        }
+        Err(err) => {
+            drafts.remove(path);
+            baselines.remove(path);
+            load_errors.insert(path.to_string(), err);
+        }
+    }
+}
+
+/// 编辑器选区「加入对话」载荷：文件 + 选区正文 + 1 基行区间。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditorSelectionPayload {
+    pub path: String,
+    pub text: String,
+    pub start_line: u32,
+    pub end_line: u32,
+}
+
+/// JS 的 `selectionStart/End` 数的是 UTF-16 码元（中文一个字算 2），这里换成字节偏移。
+/// 落在代理对中间时归到该字符之后，宁可多带一个字也不切坏。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+pub fn utf16_units_to_byte(text: &str, units: usize) -> usize {
+    let mut seen = 0usize;
+    for (idx, ch) in text.char_indices() {
+        if seen >= units {
+            return idx;
+        }
+        seen += ch.len_utf16();
+    }
+    text.len()
+}
+
+/// 由字节偏移取选区正文，并算出 1 基起止行；空选区返回 `None`。
+/// 结尾停在换行之后（下一行行首）时不算进下一行，否则凭空多一行区间。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+pub fn selection_line_range(
+    text: &str,
+    start_byte: usize,
+    end_byte: usize,
+) -> Option<(String, u32, u32)> {
+    let end = end_byte.min(text.len());
+    let start = start_byte.min(end);
+    if start == end {
+        return None;
+    }
+    let line_at = |byte: usize| -> u32 {
+        1 + text.as_bytes()[..byte.min(text.len())]
+            .iter()
+            .filter(|b| **b == b'\n')
+            .count() as u32
+    };
+    let start_line = line_at(start);
+    let mut end_line = line_at(end);
+    if text.as_bytes().get(end - 1) == Some(&b'\n') {
+        end_line = end_line.saturating_sub(1).max(start_line);
+    }
+    Some((text[start..end].to_string(), start_line, end_line))
+}
 
 /// 将展开集合与缓存铺平成可见行（depth 从 0）。
 pub fn fs_visible_rows(
@@ -3150,7 +3390,13 @@ pub fn FileEditorPane(
             } else if let Some(body) = content {
                 {
                     let line_count = count_text_lines(&body);
-                    let code_style = format!("--ac-editor-lines: {line_count}");
+                    let cols = max_visual_cols(&body);
+                    // 行号一次拼成一个文本块：与正文同为「文本行盒」排版，行高取整规则才会一致。
+                    let line_numbers = (1..=line_count)
+                        .map(|n| n.to_string())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let code_style = format!("--ac-editor-lines: {line_count}; --ac-editor-cols: {cols}");
                     let mut highlight = super::syntax::highlight_file_html(&body, &path_key);
                     if !body.ends_with('\n') && !body.is_empty() {
                         highlight.push('\n');
@@ -3171,12 +3417,9 @@ pub fn FileEditorPane(
                                 div {
                                     class: EDITOR_GUTTER,
                                     aria_hidden: "true",
-                                    for n in 1..=line_count {
-                                        div {
-                                            key: "{n}",
-                                            class: EDITOR_LN,
-                                            "{n}"
-                                        }
+                                    pre {
+                                        class: EDITOR_LN,
+                                        "{line_numbers}"
                                     }
                                 }
                                 div { class: EDITOR_SURFACE,
@@ -3194,6 +3437,7 @@ pub fn FileEditorPane(
                                     textarea {
                                         class: EDITOR_TEXTAREA,
                                         "data-editor-textarea": true,
+                                        "data-editor-path": "{path_key}",
                                         value: "{body}",
                                         spellcheck: "false",
                                         oninput: move |e| {
@@ -3215,6 +3459,200 @@ pub fn FileEditorPane(
                 }
             } else {
                 div { class: EDITOR_LOADING, "正在读取…" }
+            }
+        }
+    }
+}
+
+/// 选区右键桥的安装脚本：只在「有选区」时接手 contextmenu，空选区留给系统菜单。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+const EDITOR_SEL_BRIDGE_JS: &str = r#"(async () => {
+  if (window.__acEditorSelBridge) return;
+  window.__acEditorSelBridge = true;
+  const emit = (msg) => { try { dioxus.send(msg); } catch (_) {} };
+  const onContext = (e) => {
+    const ta = e.target;
+    if (!ta || ta.tagName !== 'TEXTAREA' || !ta.hasAttribute('data-editor-textarea')) return;
+    const a = ta.selectionStart;
+    const b = ta.selectionEnd;
+    if (typeof a !== 'number' || typeof b !== 'number' || a === b) return;
+    // 自己接手，否则系统菜单会盖住要弹的「加入对话」。
+    e.preventDefault();
+    e.stopPropagation();
+    emit({
+      path: ta.getAttribute('data-editor-path') || '',
+      start: Math.min(a, b),
+      end: Math.max(a, b),
+      x: e.clientX,
+      y: e.clientY,
+    });
+  };
+  document.addEventListener('contextmenu', onContext, true);
+  await new Promise(() => {});
+})()"#;
+
+/// 待显示的选区菜单：只带坐标与 UTF-16 偏移，正文点击时再从草稿切出。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+#[derive(Clone, PartialEq)]
+struct EditorSelMenu {
+    path: String,
+    x: f64,
+    y: f64,
+    start: usize,
+    end: usize,
+}
+
+/// 编辑器选区右键菜单宿主，常驻壳层挂一次。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+#[component]
+pub fn EditorSelectionBridge(
+    drafts: Signal<HashMap<String, String>>,
+    on_add_selection: EventHandler<EditorSelectionPayload>,
+) -> Element {
+    let mut menu = use_signal(|| None::<EditorSelMenu>);
+    let toast = super::toast::use_toast();
+
+    use_effect(move || {
+        spawn(async move {
+            let mut eval = document::eval(EDITOR_SEL_BRIDGE_JS);
+            loop {
+                let Ok(val) = eval.recv::<serde_json::Value>().await else {
+                    break;
+                };
+                let path = val
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let (Some(start), Some(end)) = (
+                    val.get("start").and_then(|v| v.as_f64()),
+                    val.get("end").and_then(|v| v.as_f64()),
+                ) else {
+                    continue;
+                };
+                if path.is_empty() || end <= start {
+                    continue;
+                }
+                menu.set(Some(EditorSelMenu {
+                    path,
+                    x: val.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                    y: val.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                    start: start.max(0.0) as usize,
+                    end: end.max(0.0) as usize,
+                }));
+            }
+        });
+    });
+
+    let sel = menu();
+    rsx! {
+        if let Some(sel) = sel {
+            {
+                let path = sel.path.clone();
+                let anchor_x = sel.x;
+                let anchor_y = sel.y;
+                let body = drafts.peek().get(&path).cloned().unwrap_or_default();
+                let range = selection_line_range(
+                    &body,
+                    utf16_units_to_byte(&body, sel.start),
+                    utf16_units_to_byte(&body, sel.end),
+                );
+                let label = match &range {
+                    Some((_, a, b)) if a != b => format!("加入对话（{a}-{b} 行）"),
+                    Some((_, a, _)) => format!("加入对话（第 {a} 行）"),
+                    None => "加入对话".into(),
+                };
+                let copy_label = match &range {
+                    Some((_, a, b)) if a != b => format!("复制（{a}-{b} 行）"),
+                    Some((_, a, _)) => format!("复制（第 {a} 行）"),
+                    None => "复制".into(),
+                };
+                let menu_style = format!(
+                    "left: {anchor_x:.0}px; top: {anchor_y:.0}px; right: auto;",
+                    anchor_x = anchor_x,
+                    anchor_y = anchor_y
+                );
+                rsx! {
+                    div {
+                        class: "{CTX_BACKDROP} z-[1300]!",
+                        onclick: move |_| menu.set(None),
+                        oncontextmenu: move |evt| {
+                            evt.prevent_default();
+                            menu.set(None);
+                        },
+                    }
+                    div {
+                        id: "ac-editor-sel-menu",
+                        class: "{CTX_MENU} {FS_CTX_MENU}",
+                        role: "menu",
+                        style: "{menu_style}",
+                        onclick: move |evt| evt.stop_propagation(),
+                        onmounted: move |_| {
+                            // 越界时贴回窗口内侧，和文件树菜单同一套摆放逻辑。
+                            let _ = document::eval(&format!(
+                                r#"(() => {{
+  const el = document.getElementById('ac-editor-sel-menu');
+  if (!el) return;
+  const margin = 8;
+  const vh = window.innerHeight || 800;
+  const vw = window.innerWidth || 1200;
+  const rect = el.getBoundingClientRect();
+  let top = {anchor_y};
+  let left = {anchor_x};
+  const h = Math.max(rect.height, 1);
+  const w = Math.max(rect.width, 1);
+  if (top + h > vh - margin) top = Math.max(margin, vh - h - margin);
+  if (left + w > vw - margin) left = Math.max(margin, vw - w - margin);
+  el.style.top = Math.max(margin, top) + 'px';
+  el.style.left = Math.max(margin, left) + 'px';
+  el.style.right = 'auto';
+}})()"#
+                            ));
+                        },
+                        button {
+                            r#type: "button",
+                            class: CTX_ITEM,
+                            role: "menuitem",
+                            disabled: range.is_none(),
+                            onclick: {
+                                let path = path.clone();
+                                let range = range.clone();
+                                move |_| {
+                                    menu.set(None);
+                                    let Some((text, start_line, end_line)) = range.clone() else {
+                                        return;
+                                    };
+                                    on_add_selection.call(EditorSelectionPayload {
+                                        path: path.clone(),
+                                        text,
+                                        start_line,
+                                        end_line,
+                                    });
+                                }
+                            },
+                            "{label}"
+                        }
+                        button {
+                            r#type: "button",
+                            class: CTX_ITEM,
+                            role: "menuitem",
+                            disabled: range.is_none(),
+                            onclick: {
+                                let range = range.clone();
+                                move |_| {
+                                    menu.set(None);
+                                    let Some((text, _, _)) = range.clone() else { return; };
+                                    if let Err(err) =
+                                        crate::desktop::files::clipboard_set_text(&text)
+                                    {
+                                        toast.error(err);
+                                    }
+                                }
+                            },
+                            "{copy_label}"
+                        }
+                    }
+                }
             }
         }
     }
@@ -3536,7 +3974,9 @@ pub fn FileHtmlPreviewPane(path: String) -> Element {
     let frame = use_memo(move || fs_html_preview_frame(&path_key));
     let title = fs_file_title(&path);
     let mut viewport = use_signal(|| HtmlPreviewViewport::Desktop);
-    let mut drawer_open = use_signal(|| false);
+    // 顶部工具条默认收起：鼠标移到预览顶端才滑出。
+    let mut toolbar_open = use_signal(|| false);
+    let mut model_menu_open = use_signal(|| false);
     let mut model_idx = use_signal(|| 0usize);
     let default_model = &HTML_PREVIEW_PHONE_MODELS[0];
     let mut phone_w = use_signal(|| default_model.width);
@@ -3563,6 +4003,8 @@ pub fn FileHtmlPreviewPane(path: String) -> Element {
     rsx! {
         section {
             class: PREVIEW_PANE,
+            // 与其它预览面板一致：让中间栏容器去掉 `p-[2rem]` 内边距，iframe 直接铺满整栏。
+            "data-preview-pane": true,
             "data-resizing": drag().is_some(),
             onmousemove: move |event| {
                 let Some(current) = drag() else {
@@ -3660,108 +4102,131 @@ pub fn FileHtmlPreviewPane(path: String) -> Element {
                     }
                 }
             }
-            if is_mobile {
-                div { class: PREVIEW_PHONE_BAR,
-                    button {
-                        r#type: "button",
-                        class: PREVIEW_CHIP,
-                        "data-active": drawer_open(),
-                        title: "选择手机型号",
-                        aria_label: "选择手机型号",
-                        aria_expanded: drawer_open(),
-                        onclick: move |_| drawer_open.toggle(),
-                        Icon {
-                            icon: LdSmartphone,
-                            width: 14,
-                            height: 14,
-                            fill: "currentColor",
-                        }
-                        span { "{selected_model.label}" }
-                    }
-                }
-                if drawer_open() {
-                    button {
-                        r#type: "button",
-                        class: PREVIEW_DRAWER_MASK,
-                        aria_label: "关闭型号列表",
-                        onclick: move |_| drawer_open.set(false),
-                    }
-                }
-                aside {
-                    class: PREVIEW_DRAWER,
-                    "data-open": drawer_open(),
-                    "aria-label": "手机型号",
-                    p { class: PREVIEW_DRAWER_TITLE, "手机型号" }
-                    for (idx, model) in HTML_PREVIEW_PHONE_MODELS.iter().enumerate() {
-                        button {
-                            r#type: "button",
-                            class: PREVIEW_MODEL,
-                            "data-active": idx == model_idx(),
-                            onclick: move |_| {
-                                model_idx.set(idx);
-                                phone_w.set(HTML_PREVIEW_PHONE_MODELS[idx].width);
-                                phone_h.set(HTML_PREVIEW_PHONE_MODELS[idx].height);
-                                resized.set(false);
-                                drawer_open.set(false);
-                            },
-                            span { class: PREVIEW_MODEL_NAME, "{model.label}" }
-                            span { class: PREVIEW_MODEL_SIZE, "{model.width} × {model.height}" }
-                        }
-                    }
-                }
-            }
-            // 悬浮球：单击直接在桌面 / 手机视口之间切换，图标显示当前模式。
-            div { class: PREVIEW_FAB,
+            // 顶部工具条：平时收起，鼠标移到预览顶端才滑出；机型下拉从工具条向下展开。
+            if model_menu_open() {
                 button {
                     r#type: "button",
-                    class: PREVIEW_FAB_BALL,
-                    title: if is_mobile { "切换为桌面预览" } else { "切换为手机预览" },
-                    aria_label: if is_mobile { "切换为桌面预览" } else { "切换为手机预览" },
-                    aria_pressed: is_mobile,
-                    onclick: move |_| {
-                        if viewport() == HtmlPreviewViewport::Mobile {
-                            viewport.set(HtmlPreviewViewport::Desktop);
-                            drawer_open.set(false);
-                        } else {
-                            viewport.set(HtmlPreviewViewport::Mobile);
-                        }
-                    },
-                    if is_mobile {
-                        Icon {
-                            icon: LdSmartphone,
-                            width: 16,
-                            height: 16,
-                            fill: "currentColor",
-                        }
-                    } else {
-                        Icon {
-                            icon: LdMonitor,
-                            width: 16,
-                            height: 16,
-                            fill: "currentColor",
+                    class: PREVIEW_MENU_MASK,
+                    aria_label: "关闭型号列表",
+                    onclick: move |_| model_menu_open.set(false),
+                }
+            }
+            div {
+                class: PREVIEW_TOOL_WRAP,
+                onmouseenter: move |_| toolbar_open.set(true),
+                onmouseleave: move |_| {
+                    toolbar_open.set(false);
+                    model_menu_open.set(false);
+                },
+                div {
+                    class: PREVIEW_TOOLBAR,
+                    "data-open": toolbar_open(),
+                    // 左：桌面 / 手机视口切换。
+                    div { class: PREVIEW_TOOL_GROUP,
+                        button {
+                            r#type: "button",
+                            class: PREVIEW_CHIP,
+                            title: if is_mobile { "切换为桌面预览" } else { "切换为手机预览" },
+                            aria_label: if is_mobile { "切换为桌面预览" } else { "切换为手机预览" },
+                            aria_pressed: is_mobile,
+                            onclick: move |_| {
+                                model_menu_open.set(false);
+                                if viewport() == HtmlPreviewViewport::Mobile {
+                                    viewport.set(HtmlPreviewViewport::Desktop);
+                                } else {
+                                    viewport.set(HtmlPreviewViewport::Mobile);
+                                }
+                            },
+                            if is_mobile {
+                                Icon {
+                                    icon: LdMonitor,
+                                    width: 14,
+                                    height: 14,
+                                    fill: "currentColor",
+                                }
+                            } else {
+                                Icon {
+                                    icon: LdSmartphone,
+                                    width: 14,
+                                    height: 14,
+                                    fill: "currentColor",
+                                }
+                            }
+                            span { if is_mobile { "桌面预览" } else { "手机预览" } }
                         }
                     }
-                }
-                // 手动拖过机身尺寸后才出现：还原为当前型号的默认尺寸。
-                if is_mobile && resized() {
-                    button {
-                        r#type: "button",
-                        class: PREVIEW_FAB_BALL_SECONDARY,
-                        title: "还原为当前型号默认尺寸",
-                        aria_label: "还原尺寸",
-                        onclick: move |_| {
-                            let model = HTML_PREVIEW_PHONE_MODELS
-                                .get(model_idx())
-                                .unwrap_or(&HTML_PREVIEW_PHONE_MODELS[0]);
-                            phone_w.set(model.width);
-                            phone_h.set(model.height);
-                            resized.set(false);
-                        },
-                        Icon {
-                            icon: LdRotateCcw,
-                            width: 16,
-                            height: 16,
-                            fill: "currentColor",
+                    // 右：还原尺寸 + 手机型号下拉。
+                    div { class: PREVIEW_TOOL_GROUP,
+                        if is_mobile && resized() {
+                            button {
+                                r#type: "button",
+                                class: PREVIEW_CHIP,
+                                title: "还原为当前型号默认尺寸",
+                                aria_label: "还原尺寸",
+                                onclick: move |_| {
+                                    let model = HTML_PREVIEW_PHONE_MODELS
+                                        .get(model_idx())
+                                        .unwrap_or(&HTML_PREVIEW_PHONE_MODELS[0]);
+                                    phone_w.set(model.width);
+                                    phone_h.set(model.height);
+                                    resized.set(false);
+                                },
+                                Icon {
+                                    icon: LdRotateCcw,
+                                    width: 14,
+                                    height: 14,
+                                    fill: "currentColor",
+                                }
+                                span { "还原尺寸" }
+                            }
+                        }
+                        if is_mobile {
+                            div { class: "relative flex items-center",
+                                button {
+                                    r#type: "button",
+                                    class: PREVIEW_CHIP,
+                                    "data-active": model_menu_open(),
+                                    title: "选择手机型号",
+                                    aria_label: "选择手机型号",
+                                    aria_expanded: model_menu_open(),
+                                    onclick: move |_| model_menu_open.toggle(),
+                                    Icon {
+                                        icon: LdSmartphone,
+                                        width: 14,
+                                        height: 14,
+                                        fill: "currentColor",
+                                    }
+                                    span { "{selected_model.label}" }
+                                    Icon {
+                                        icon: LdChevronDown,
+                                        width: 13,
+                                        height: 13,
+                                        fill: "currentColor",
+                                    }
+                                }
+                                if model_menu_open() {
+                                    div {
+                                        class: PREVIEW_MODEL_MENU,
+                                        "aria-label": "手机型号",
+                                        for (idx, model) in HTML_PREVIEW_PHONE_MODELS.iter().enumerate() {
+                                            button {
+                                                r#type: "button",
+                                                class: PREVIEW_MODEL,
+                                                "data-active": idx == model_idx(),
+                                                onclick: move |_| {
+                                                    model_idx.set(idx);
+                                                    phone_w.set(HTML_PREVIEW_PHONE_MODELS[idx].width);
+                                                    phone_h.set(HTML_PREVIEW_PHONE_MODELS[idx].height);
+                                                    resized.set(false);
+                                                    model_menu_open.set(false);
+                                                },
+                                                span { class: PREVIEW_MODEL_NAME, "{model.label}" }
+                                                span { class: PREVIEW_MODEL_SIZE, "{model.width} × {model.height}" }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -4321,5 +4786,296 @@ pub fn FileOfficePreviewPane(path: String) -> Element {
                 }
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "native", not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    fn temp_case(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("pusa-fs-sync-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn open(path: &str) -> Vec<String> {
+        vec![path.to_string()]
+    }
+
+    #[test]
+    fn first_sight_only_records_the_stamp() {
+        let dir = temp_case("first");
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "one").unwrap();
+        let path = file.to_string_lossy().into_owned();
+        let mut stamps = HashMap::new();
+        let mut drafts = HashMap::new();
+        let mut baselines = HashMap::new();
+        let dirty = HashSet::new();
+        let mut errors = HashMap::new();
+
+        let changed = fs_sync_open_files(
+            &open(&path),
+            &mut stamps,
+            &mut drafts,
+            &mut baselines,
+            &dirty,
+            &mut errors,
+        );
+
+        assert!(changed.is_empty());
+        assert!(stamps.contains_key(&path));
+        // 首次登记不该凭空造出草稿，纯预览标签由面板自己读盘。
+        assert!(drafts.is_empty());
+    }
+
+    #[test]
+    fn reloads_a_clean_draft_from_disk() {
+        let dir = temp_case("clean");
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "one").unwrap();
+        let path = file.to_string_lossy().into_owned();
+        let mut stamps = HashMap::new();
+        let mut drafts = HashMap::from([(path.clone(), "one".to_string())]);
+        let mut baselines = HashMap::from([(path.clone(), "one".to_string())]);
+        let dirty = HashSet::new();
+        let mut errors = HashMap::new();
+        fs_sync_open_files(
+            &open(&path),
+            &mut stamps,
+            &mut drafts,
+            &mut baselines,
+            &dirty,
+            &mut errors,
+        );
+
+        std::fs::write(&file, "two three").unwrap();
+        assert!(fs_open_files_changed(&open(&path), &stamps));
+        let changed = fs_sync_open_files(
+            &open(&path),
+            &mut stamps,
+            &mut drafts,
+            &mut baselines,
+            &dirty,
+            &mut errors,
+        );
+
+        assert_eq!(changed, vec![path.clone()]);
+        assert_eq!(drafts.get(&path).map(String::as_str), Some("two three"));
+        assert_eq!(baselines.get(&path).map(String::as_str), Some("two three"));
+        assert!(!dirty.contains(&path));
+        // 指纹已跟进，下一轮不再报告变化。
+        assert!(!fs_open_files_changed(&open(&path), &stamps));
+    }
+
+    #[test]
+    fn keeps_unsaved_edits_and_only_moves_the_stamp() {
+        let dir = temp_case("dirty");
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "one").unwrap();
+        let path = file.to_string_lossy().into_owned();
+        let mut stamps = HashMap::new();
+        let mut drafts = HashMap::from([(path.clone(), "one".to_string())]);
+        let mut baselines = HashMap::from([(path.clone(), "one".to_string())]);
+        let mut dirty = HashSet::new();
+        let mut errors = HashMap::new();
+        fs_sync_open_files(
+            &open(&path),
+            &mut stamps,
+            &mut drafts,
+            &mut baselines,
+            &dirty,
+            &mut errors,
+        );
+
+        drafts.insert(path.clone(), "我的改动".to_string());
+        dirty.insert(path.clone());
+        std::fs::write(&file, "外部覆盖").unwrap();
+
+        let changed = fs_sync_open_files(
+            &open(&path),
+            &mut stamps,
+            &mut drafts,
+            &mut baselines,
+            &dirty,
+            &mut errors,
+        );
+
+        assert_eq!(changed, vec![path.clone()]);
+        assert_eq!(drafts.get(&path).map(String::as_str), Some("我的改动"));
+        assert_eq!(baselines.get(&path).map(String::as_str), Some("one"));
+        assert!(dirty.contains(&path));
+    }
+
+    #[test]
+    fn vanished_file_drops_the_draft_and_shows_the_error() {
+        let dir = temp_case("gone");
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "one").unwrap();
+        let path = file.to_string_lossy().into_owned();
+        let mut stamps = HashMap::new();
+        let mut drafts = HashMap::from([(path.clone(), "one".to_string())]);
+        let mut baselines = HashMap::from([(path.clone(), "one".to_string())]);
+        let dirty = HashSet::new();
+        let mut errors = HashMap::new();
+        fs_sync_open_files(
+            &open(&path),
+            &mut stamps,
+            &mut drafts,
+            &mut baselines,
+            &dirty,
+            &mut errors,
+        );
+
+        std::fs::remove_file(&file).unwrap();
+        let changed = fs_sync_open_files(
+            &open(&path),
+            &mut stamps,
+            &mut drafts,
+            &mut baselines,
+            &dirty,
+            &mut errors,
+        );
+
+        assert_eq!(changed, vec![path.clone()]);
+        assert!(!drafts.contains_key(&path));
+        assert!(!baselines.contains_key(&path));
+        assert!(errors.contains_key(&path));
+        // 之后一直是「缺失」，不会每轮都报告变化。
+        assert!(!fs_open_files_changed(&open(&path), &stamps));
+    }
+
+    #[test]
+    fn a_file_appearing_after_a_failed_open_gets_loaded() {
+        let dir = temp_case("late");
+        let file = dir.join("a.txt");
+        let path = file.to_string_lossy().into_owned();
+        let mut stamps = HashMap::new();
+        let mut drafts = HashMap::new();
+        let mut baselines = HashMap::new();
+        let dirty = HashSet::new();
+        let mut errors = HashMap::from([(path.clone(), "读取失败".to_string())]);
+
+        fs_sync_open_files(
+            &open(&path),
+            &mut stamps,
+            &mut drafts,
+            &mut baselines,
+            &dirty,
+            &mut errors,
+        );
+        std::fs::write(&file, "现在有了").unwrap();
+        let changed = fs_sync_open_files(
+            &open(&path),
+            &mut stamps,
+            &mut drafts,
+            &mut baselines,
+            &dirty,
+            &mut errors,
+        );
+
+        assert_eq!(changed, vec![path.clone()]);
+        assert_eq!(drafts.get(&path).map(String::as_str), Some("现在有了"));
+        assert!(!errors.contains_key(&path));
+    }
+
+    #[test]
+    fn stamps_of_closed_tabs_are_pruned() {
+        let dir = temp_case("prune");
+        let kept = dir.join("kept.txt");
+        let closed = dir.join("closed.txt");
+        std::fs::write(&kept, "k").unwrap();
+        std::fs::write(&closed, "c").unwrap();
+        let kept = kept.to_string_lossy().into_owned();
+        let closed = closed.to_string_lossy().into_owned();
+        let mut stamps = HashMap::new();
+        let mut drafts = HashMap::new();
+        let mut baselines = HashMap::new();
+        let dirty = HashSet::new();
+        let mut errors = HashMap::new();
+
+        fs_sync_open_files(
+            &[kept.clone(), closed.clone()],
+            &mut stamps,
+            &mut drafts,
+            &mut baselines,
+            &dirty,
+            &mut errors,
+        );
+        assert!(stamps.contains_key(&closed));
+
+        fs_sync_open_files(
+            &[kept.clone()],
+            &mut stamps,
+            &mut drafts,
+            &mut baselines,
+            &dirty,
+            &mut errors,
+        );
+        assert!(stamps.contains_key(&kept));
+        assert!(!stamps.contains_key(&closed));
+    }
+
+    #[test]
+    fn utf16_units_convert_to_byte_offsets() {
+        // 汉字 1 个 UTF-16 码元 / 3 字节，emoji 是 2 码元 / 4 字节。
+        let text = "中文🎉a";
+        assert_eq!(utf16_units_to_byte(text, 0), 0);
+        assert_eq!(utf16_units_to_byte(text, 1), 3);
+        assert_eq!(utf16_units_to_byte(text, 2), 6);
+        // 落在代理对中间也归到整个 emoji 之后，绝不切坏字符。
+        assert_eq!(utf16_units_to_byte(text, 3), 10);
+        assert_eq!(utf16_units_to_byte(text, 4), 10);
+        assert_eq!(utf16_units_to_byte(text, 5), text.len());
+        assert_eq!(utf16_units_to_byte(text, 99), text.len());
+    }
+
+    #[test]
+    fn selection_range_reports_lines_from_one() {
+        let text = "aaa\nbbb\nccc\n";
+        let (body, start, end) = selection_line_range(text, 4, 8).unwrap();
+        assert_eq!(body, "bbb\n");
+        assert_eq!((start, end), (2, 2));
+        let (_, start, end) = selection_line_range(text, 0, 8).unwrap();
+        assert_eq!((start, end), (1, 2));
+    }
+
+    #[test]
+    fn selection_ending_at_next_line_start_is_not_two_lines() {
+        let text = "aaa\n\nbbb";
+        // 选到第二行行首（换行之后）不该把空行算成一整行区间。
+        let (_, start, end) = selection_line_range(text, 0, 4).unwrap();
+        assert_eq!((start, end), (1, 1));
+    }
+
+    #[test]
+    fn empty_selection_yields_nothing_and_offsets_clamp() {
+        let text = "aaa\nbbb";
+        assert_eq!(selection_line_range(text, 3, 3), None);
+        assert_eq!(selection_line_range("", 0, 4), None);
+        // 越界偏移夹到文末，选区仍然成立。
+        assert_eq!(
+            selection_line_range(text, 4, 99).map(|(b, a, e)| (b, a, e)),
+            Some(("bbb".to_string(), 2, 2))
+        );
+    }
+
+    #[test]
+    fn visual_cols_aligns_tabs_and_widens_cjk() {
+        assert_eq!(max_visual_cols(""), 1);
+        assert_eq!(max_visual_cols("abc"), 3);
+        assert_eq!(max_visual_cols("a\tb"), 5);
+        assert_eq!(max_visual_cols("\t\tab"), 10);
+        assert_eq!(max_visual_cols("行号x"), 5);
+        assert_eq!(max_visual_cols("emoji🎉"), 7);
+        assert_eq!(max_visual_cols("crlf\r\n"), 4);
+        assert_eq!(max_visual_cols("short\n much longer line"), 17);
+    }
+
+    #[test]
+    fn visual_cols_stays_bounded_for_minified_lines() {
+        assert_eq!(max_visual_cols(&"x".repeat(200_000)), MAX_VISUAL_COLS);
     }
 }

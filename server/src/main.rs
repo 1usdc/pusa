@@ -9,13 +9,14 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use protocol::{
-    AboutInfoDto, AgentRunDetailDto, ChatTurnRequest, ConversationSummaryDto,
+    AboutInfoDto, ActiveAgentRunDto, AgentRunDetailDto, ChatTurnRequest, ConversationEventDto,
+    ConversationSummaryDto,
     ConversationTitleBody, CredentialStatusDto, CredentialUpsertRequest, EquippedSkillsDto,
     InstalledSkillsResponse, LiveAssetTradeHistoryDto, LiveAssetsDashboardDto, LlmConfigDto,
     LlmConfigUpsertBody, LlmCredentialUpsertBody, LlmStatusBody, PersonaBody, PersonaPolishRequest,
     PersonaPolishResponse, RoleCreateRequest, RoleDto, RoleUpdateRequest, ServerIpDto,
     SkillEquipToggleRequest, SkillInstallRequest, SkillInstallResponse, SkillMarketQuery,
-    SkillMarketResponse, SseEvent, StoredChatMessageDto, StrategyCreateRequest, StrategyDto,
+    SkillMarketResponse, SseEvent, SseFrame, StoredChatMessageDto, StrategyCreateRequest, StrategyDto,
     StrategyEvent, StrategyRunDto, StrategySemanticParseRequest, StrategyUpdateRequest,
 };
 use serde::Deserialize;
@@ -41,6 +42,26 @@ struct MessagesQuery {
 #[derive(Debug, Deserialize)]
 struct StrategyRunsQuery {
     limit: Option<usize>,
+}
+
+/// `/v1/chat/conversations/:id/events` 的查询参数。
+#[derive(Debug, Default, Deserialize)]
+struct ConversationEventsQuery {
+    #[serde(default)]
+    after_seq: Option<u64>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+impl ConversationEventsQuery {
+    fn after_seq(&self) -> u64 {
+        self.after_seq.unwrap_or(0)
+    }
+
+    /// 单次最多回 500 条：重连一次拉太多会直接卡住 UI。
+    fn limit(&self) -> usize {
+        self.limit.unwrap_or(200).clamp(1, 500)
+    }
 }
 
 #[tokio::main]
@@ -113,6 +134,19 @@ async fn main() -> anyhow::Result<()> {
             put(chat_conversation_title_update),
         )
         .route("/v1/chat/agent-runs/:id", get(chat_agent_run_detail))
+        .route("/v1/chat/agent-runs/:id/cancel", post(chat_agent_run_cancel))
+        .route(
+            "/v1/chat/conversations/:id/active-run",
+            get(chat_conversation_active_run),
+        )
+        .route(
+            "/v1/chat/conversations/:id/events",
+            get(chat_conversation_events),
+        )
+        .route(
+            "/v1/chat/conversations/:id/cancel",
+            post(chat_conversation_cancel),
+        )
         .route("/v1/chat/stream", post(chat_stream))
         .route("/v1/system/server-ip", get(system_server_ip))
         .route("/v1/skills/market", get(skills_market))
@@ -513,6 +547,63 @@ async fn chat_agent_run_detail(
     Ok(Json(detail))
 }
 
+/// POST `/v1/chat/agent-runs/:id/cancel`：取消指定 run（跨进程也生效）。
+#[instrument(skip(state))]
+async fn chat_agent_run_cancel(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let cancelled = state
+        .ctx
+        .cancel_agent_run(id)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(serde_json::json!({ "ok": true, "cancel_requested": cancelled })))
+}
+
+/// POST `/v1/chat/conversations/:id/cancel`：按会话取消（UI 只知道会话 ID 时用）。
+#[instrument(skip(state))]
+async fn chat_conversation_cancel(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let hit = state
+        .ctx
+        .cancel_conversation_run(&id)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(serde_json::json!({ "ok": true, "in_process_hit": hit })))
+}
+
+/// GET `/v1/chat/conversations/:id/active-run`：该会话当前是否被 run 占用。
+#[instrument(skip(state))]
+async fn chat_conversation_active_run(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Option<ActiveAgentRunDto>>, StatusCode> {
+    let run = state
+        .ctx
+        .active_agent_run(&id)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(run))
+}
+
+/// GET `/v1/chat/conversations/:id/events?after_seq=N`：断线续传的事件日志。
+#[instrument(skip(state))]
+async fn chat_conversation_events(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<ConversationEventsQuery>,
+) -> Result<Json<Vec<ConversationEventDto>>, StatusCode> {
+    let events = state
+        .ctx
+        .conversation_events(&id, query.after_seq(), query.limit())
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(events))
+}
+
 #[instrument(skip(state))]
 async fn skills_market(
     State(state): State<AppState>,
@@ -859,7 +950,7 @@ async fn chat_stream(
     let ctx = state.ctx.clone();
 
     tokio::spawn(async move {
-        let (sse_tx, mut sse_rx) = tokio::sync::mpsc::unbounded_channel::<SseEvent>();
+        let (sse_tx, mut sse_rx) = tokio::sync::mpsc::unbounded_channel::<SseFrame>();
         let run_ctx = ctx.clone();
         tokio::spawn(async move {
             let _ = run_ctx
@@ -872,9 +963,12 @@ async fn chat_stream(
                 .await;
         });
 
-        while let Some(ev) = sse_rx.recv().await {
-            let data = serde_json::to_string(&ev).unwrap_or_else(|_| "{}".to_string());
-            if event_tx.send(Ok(Event::default().data(data))).is_err() {
+        while let Some(frame) = sse_rx.recv().await {
+            let data = serde_json::to_string(&frame.to_json_value())
+                .unwrap_or_else(|_| "{}".to_string());
+            // `id:` 写会话内 seq：客户端用 `Last-Event-ID` + `/events?after_seq` 精确续传。
+            let event = Event::default().id(frame.seq.to_string()).data(data);
+            if event_tx.send(Ok(event)).is_err() {
                 break;
             }
         }

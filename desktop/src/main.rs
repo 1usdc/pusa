@@ -1,25 +1,13 @@
 //! 桌面（系统 WebView / wry）入口。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use dioxus::desktop::tao::dpi::LogicalSize;
-use dioxus::desktop::tao::window::Icon;
-use dioxus::desktop::wry::http::Response;
-use dioxus::desktop::{Config, WindowBuilder};
 use dioxus::prelude::*;
-use ui::App;
+use ui::{startup_config, App, WindowIconPixels};
 
-/// 本机窗口默认客户区尺寸（逻辑像素）。
-const DEFAULT_WINDOW_WIDTH: u32 = 1280;
-const DEFAULT_WINDOW_HEIGHT: u32 = 720;
-
-/// 冷启动骨架 index（内联 CSS，窗口出现即可绘出，早于 Dioxus 首帧）。
-const BOOT_INDEX_HTML: &str = include_str!("../assets/boot-index.html");
-
-/// WebView 底色：对齐 `--primary-color-1` / `#f8fafc`，避免 HTML 就绪前白闪。
-const WEBVIEW_BG: (u8, u8, u8, u8) = (248, 250, 252, 255);
+// 冷启动骨架与窗口配置（含 `pusapreview://` 协议）在 `ui::desktop::multi_window`，
+// 回撤分叉的第二个窗口要用同一套，故不在本文件里拼。
 
 /// 窗口 / Dock 使用处理后的 master：`app-icon.png`
 /// （squircle 圆角已烘焙；内容约 82% 画布 / 每侧 ~9% 透明边距，贴近 Dock 邻图标视觉体量）。
@@ -61,42 +49,21 @@ fn main() {
             // macOS：切勿在 launch 前调用 sharedApplication——会抢先创建默认
             // NSApplication，破坏 tao 的自定义 APP_CLASS，且 Dock 图标会被后续
             // activation 覆盖。必须在窗口建成后（NSApp 已就绪）再 set。
-            Config::new()
-                .with_window(build_window(&icon_path))
-                .with_background_color(WEBVIEW_BG)
-                .with_custom_index(BOOT_INDEX_HTML.to_string())
-                .with_custom_protocol(ui::HTML_PREVIEW_PROTOCOL, |_id, request| {
-                    html_preview_protocol_response(&request.uri().to_string())
-                })
-                .with_on_window(|_window, _dom| {
+            startup_config(load_window_icon_pixels(&icon_path)).with_on_window(
+                |_window, _dom| {
                     #[cfg(target_os = "macos")]
                     set_macos_dock_icon();
-                })
+                },
+            )
         })
         .launch(App);
 }
 
-fn html_preview_protocol_response(uri: &str) -> Response<Cow<'static, [u8]>> {
-    match ui::serve_html_preview(uri) {
-        Ok((mime, body)) => Response::builder()
-            .status(200)
-            .header("Content-Type", mime)
-            .header("Cache-Control", "no-cache")
-            .header("Access-Control-Allow-Origin", "*")
-            .body(Cow::from(body))
-            .unwrap_or_else(|_| Response::new(Cow::from(Vec::<u8>::new()))),
-        Err(status) => Response::builder()
-            .status(status)
-            .header("Content-Type", "text/plain; charset=utf-8")
-            .body(Cow::from(b"Not Found".to_vec()))
-            .unwrap_or_else(|_| Response::new(Cow::from(Vec::<u8>::new()))),
-    }
-}
-
-fn load_window_icon(path: &Path) -> Option<Icon> {
+/// 解码窗口图标为 RGBA 像素；`ui` 侧只负责封成 tao `Icon`，这样分叉窗口可复用同一份解码。
+fn load_window_icon_pixels(path: &Path) -> Option<WindowIconPixels> {
     let image = image::open(path).ok()?.into_rgba8();
     let (width, height) = image.dimensions();
-    Icon::from_rgba(image.into_raw(), width, height).ok()
+    Some((image.into_raw(), width, height))
 }
 
 /// 开发态（裸二进制）设置 Dock 图标。打包后的 `.app` 仍走 `Info.plist` / `.icns`。
@@ -145,60 +112,4 @@ fn set_macos_dock_icon() {
     view.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
     tile.setContentView(Some(&view));
     tile.display();
-}
-
-/// 按平台配置 `tao::WindowBuilder`（与 dioxus-desktop 使用的窗口后端一致）。
-fn build_window(icon_path: &Path) -> WindowBuilder {
-    // tao::Icon 走 image crate 解码 RGBA，必须 PNG / JPG 等 raster 格式（.ico 不行）。
-    let mut wb = WindowBuilder::new()
-        .with_title("Pusa".to_string())
-        .with_inner_size(LogicalSize::new(
-            DEFAULT_WINDOW_WIDTH as f64,
-            DEFAULT_WINDOW_HEIGHT as f64,
-        ))
-        .with_resizable(true)
-        .with_window_icon(load_window_icon(icon_path));
-
-    #[cfg(target_os = "linux")]
-    {
-        wb = wb.with_decorations(true);
-    }
-
-    // macOS：直接走 tao 的 WindowBuilderExtMacOS（非 Dioxus 业务封装）。
-    // 透明标题栏 + fullsize content，保留系统红绿灯。
-    // traffic_light_inset.y 把标题栏容器高度设为「灯珠高 + y」；y=14 → 约 28pt，与自定义栏同高。
-    #[cfg(all(not(target_os = "linux"), target_os = "macos"))]
-    {
-        use dioxus::desktop::tao::dpi::LogicalPosition;
-        use dioxus::desktop::tao::platform::macos::WindowBuilderExtMacOS;
-        wb = wb
-            .with_transparent(true)
-            .with_decorations(true)
-            .with_titlebar_transparent(true)
-            .with_title_hidden(true)
-            .with_titlebar_buttons_hidden(false)
-            .with_fullsize_content_view(true)
-            .with_has_shadow(true)
-            .with_traffic_light_inset(LogicalPosition::new(14.0, 14.0));
-    }
-
-    #[cfg(all(not(target_os = "linux"), target_os = "windows"))]
-    {
-        use dioxus::desktop::tao::platform::windows::WindowBuilderExtWindows;
-        wb = wb
-            .with_transparent(true)
-            .with_decorations(false)
-            .with_undecorated_shadow(true);
-    }
-
-    #[cfg(all(
-        not(target_os = "linux"),
-        not(target_os = "macos"),
-        not(target_os = "windows")
-    ))]
-    {
-        wb = wb.with_transparent(true).with_decorations(false);
-    }
-
-    wb
 }

@@ -665,6 +665,25 @@ pub fn read_text_file(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("读取失败：{e}"))
 }
 
+/// 文件指纹（大小 + 修改时间纳秒）。非普通文件或读不到元数据时返回 `None`。
+/// 用于判断已打开文件是否被 Agent 工具或外部编辑器改动，无需读内容。
+pub fn file_stamp(path: &Path) -> Option<(u64, i64)> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let mtime_ns = meta
+        .modified()
+        .ok()
+        .map(|t| {
+            t.duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as i64)
+                .unwrap_or(0)
+        })
+        .unwrap_or(0);
+    Some((meta.len(), mtime_ns))
+}
+
 pub fn write_text_file(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建父目录失败：{e}"))?;
@@ -967,6 +986,9 @@ pub fn confirm_delete_many(count: usize) -> bool {
 }
 
 /// 工作区 `extensions/` 绝对路径（若仅有旧名 `extension/` 则沿用）。
+///
+/// dev 构建下即「项目根 extensions/」，被视作随包内置的官方插件目录；
+/// 插件市场安装请用 [`user_extensions_dir`]。
 pub fn extension_root() -> PathBuf {
     let ws = workspace_root();
     let modern = ws.join("extensions");
@@ -980,12 +1002,95 @@ pub fn extension_root() -> PathBuf {
     modern
 }
 
+/// 用户插件目录：插件市场安装 / 更新 / 卸载的唯一可写目标。
+///
+/// macOS `~/Library/Application Support/AnotherClaw/extensions`，
+/// Windows `%LOCALAPPDATA%\AnotherClaw\extensions`。
+/// 与 App 本体分离，升级 / 覆盖安装不会丢插件。
+pub fn user_extensions_dir() -> PathBuf {
+    let root = app_data_dir().join("extensions");
+    let _ = fs::create_dir_all(&root);
+    root
+}
+
+/// 随包内置的官方插件目录（只读）。
+///
+/// - dev 构建：项目根 `extensions/`（缺省时旧名 `extension/`）
+/// - 正式包：App 资源目录下的 `extensions/`（macOS `Contents/Resources/`、
+///   Windows exe 同级或 `resources/`）
+/// - 环境变量 `PUSA_BUNDLED_EXTENSIONS` 可覆盖，便于侧载调试
+pub fn bundled_extensions_dir() -> Option<PathBuf> {
+    if let Some(raw) = std::env::var_os("PUSA_BUNDLED_EXTENSIONS") {
+        let path = PathBuf::from(raw);
+        if path.is_dir() {
+            return Some(path);
+        }
+    }
+
+    if cfg!(debug_assertions) {
+        let ws = workspace_root();
+        for name in ["extensions", "extension"] {
+            let dir = ws.join(name);
+            if dir.is_dir() {
+                return Some(dir);
+            }
+        }
+        return None;
+    }
+
+    packaged_bundled_extensions()
+        .into_iter()
+        .find(|path| path.is_dir())
+}
+
+/// 「我的扩展」需要扫描的全部插件目录：用户目录 + 随包内置目录。
+pub fn extensions_scan_dirs() -> Vec<PathBuf> {
+    let mut out = vec![user_extensions_dir()];
+    if let Some(bundled) = bundled_extensions_dir() {
+        let same = out.iter().any(|dir| {
+            dir == &bundled
+                || match (dir.canonicalize(), bundled.canonicalize()) {
+                    (Ok(a), Ok(b)) => a == b,
+                    _ => false,
+                }
+        });
+        if !same {
+            out.push(bundled);
+        }
+    }
+    out
+}
+
+/// 正式包里内置插件的候选位置（按优先级）。
+fn packaged_bundled_extensions() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let Ok(exe) = std::env::current_exe() else {
+        return out;
+    };
+    let Some(dir) = exe.parent() else {
+        return out;
+    };
+    out.push(dir.join("extensions"));
+    out.push(dir.join("resources").join("extensions"));
+    #[cfg(target_os = "macos")]
+    if let Some(contents) = dir.parent() {
+        out.push(contents.join("Resources").join("extensions"));
+    }
+    out
+}
+
+
 /// 在工作区 `extensions/{name}/` 下脚手架内部插件（目录 + README + manifest stub）。
 pub fn scaffold_extension_plugin(display_name: &str) -> Result<PathBuf, String> {
     let label = display_name.trim();
     let label = if label.is_empty() { "my-plugin" } else { label };
     let dir_name = sanitize_child_name(label)?;
-    let root = extension_root();
+    // dev 构建写项目根 `extensions/`（跟源码一起迭代）；正式包写用户插件目录（App 资源只读）。
+    let root = if cfg!(debug_assertions) {
+        extension_root()
+    } else {
+        user_extensions_dir()
+    };
     fs::create_dir_all(&root).map_err(|e| format!("无法创建 extensions 目录：{e}"))?;
     let target = root.join(dir_name);
     if target.exists() {

@@ -40,9 +40,15 @@ impl ToastKind {
     /// 胶囊描边色（任意值引用 colors.css 令牌，暗色主题自动跟随）。
     fn border_class(self) -> &'static str {
         match self {
-            ToastKind::Success => "border-[color-mix(in_srgb,var(--ac-color-22c55e)_28%,transparent)]",
-            ToastKind::Error => "border-[color-mix(in_srgb,var(--ac-color-f87171)_38%,transparent)]",
-            ToastKind::Warning => "border-[color-mix(in_srgb,var(--ac-color-f59e0b)_30%,transparent)]",
+            ToastKind::Success => {
+                "border-[color-mix(in_srgb,var(--ac-color-22c55e)_28%,transparent)]"
+            }
+            ToastKind::Error => {
+                "border-[color-mix(in_srgb,var(--ac-color-f87171)_38%,transparent)]"
+            }
+            ToastKind::Warning => {
+                "border-[color-mix(in_srgb,var(--ac-color-f59e0b)_30%,transparent)]"
+            }
             ToastKind::Info => "border-[color-mix(in_srgb,var(--ac-color-2563eb)_28%,transparent)]",
         }
     }
@@ -93,7 +99,10 @@ impl ToastCtx {
         });
 
         let mut items_drop = self.items;
-        spawn(async move {
+        // 必须用 `spawn_forever`：`spawn` 的 task 绑定调用方作用域，若派发 toast 的
+        // 组件随后被卸载（例如「启动插件」后立刻切到新的中间栏标签），定时移除的
+        // task 会被一起丢掉，toast 就永久留在队列里。
+        dioxus::core::spawn_forever(async move {
             toast_sleep_ms(AUTO_DISMISS_MS).await;
             items_drop.write().retain(|t| t.id != id);
         });

@@ -34,6 +34,14 @@ try {
     Pop-Location
 }
 
+Write-Host '== 3b) 产物体检：extensions / skills 是开发期目录，不进安装包 =='
+$stagings = @(Get-ChildItem -Path (Join-Path $Root 'target\dx') -Recurse -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -eq '_staging' })
+foreach ($s in $stagings) {
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'scripts\check-bundle-clean.ps1') -Target $s.FullName
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
 Write-Host '== 4) 收集 NSIS 安装器到 desktop/dist =='
 $inDist = @(Get-ChildItem -Path $Dist -Filter '*-setup.exe' -ErrorAction SilentlyContinue)
 if ($inDist.Count -eq 0) {

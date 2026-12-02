@@ -1224,7 +1224,10 @@ fn js_str(s: &str) -> String {
 pub fn chip_html(att: &ChatPendingAttachment) -> String {
     let id = att.id;
     let name = html_escape(&att.name);
-    let title = if att.is_snippet() {
+    let title = if let Some(head) = att.selection_header() {
+        // 文件选区：悬浮直接给出「路径(行号)」，比正文前几行更有定位价值。
+        html_escape(&head)
+    } else if att.is_snippet() {
         let preview = att
             .snippet_body
             .as_deref()

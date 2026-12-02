@@ -1,17 +1,22 @@
-//! 扩展市场：Open VSX（VS Code 开源扩展），安装到工作区 `extensions/`。
+//! 扩展市场：Open VSX（VS Code 开源扩展）与内部插件；含插件常驻服务运行时。
 //! 本地脚手架应用仍写入 `applications/`（首页「创建应用」等）。
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use super::files::{extension_root, workspace_root};
+use super::files::{bundled_extensions_dir, extensions_scan_dirs, user_extensions_dir, workspace_root};
 
 const OPEN_VSX_API: &str = "https://open-vsx.org/api";
 const USER_AGENT: &str = "PusaPluginMarket/0.2 (OpenVSX)";
+/// 内部插件清单文件名（`extensions/{目录}/manifest.json`）。
+const LOCAL_MANIFEST: &str = "manifest.json";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginItem {
@@ -31,12 +36,56 @@ pub struct PluginItem {
     pub version: Option<String>,
     /// Open VSX `files.icon` / `icon`，或由 namespace/name/version 拼出的图标 URL。
     pub icon_url: Option<String>,
+    /// `manifest.json` 声明了 `can_daemon` 时的常驻服务信息（其余插件为 `None`）。
+    pub daemon: Option<PluginDaemonSpec>,
+}
+
+/// 插件 `manifest.json` 里的常驻服务声明（前端据此渲染「启动 / 关闭」）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginDaemonSpec {
+    /// 常驻服务监听的本地端口（0 表示由插件自行决定）。
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// 健康检查 URL；缺省时只按进程存活判断。
+    #[serde(default)]
+    pub health_check: Option<String>,
+    /// 启动常驻模式时追加的参数。
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+/// 常驻服务状态快照（`state` 取值：stopped / starting / running / failed）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PluginDaemonStatus {
+    pub state: String,
+    pub pid: Option<u32>,
+    pub port: Option<u16>,
+    pub message: String,
+    pub log_path: String,
+}
+
+impl PluginDaemonStatus {
+    pub fn stopped(log_path: &Path) -> Self {
+        Self {
+            state: "stopped".into(),
+            pid: None,
+            port: None,
+            message: String::new(),
+            log_path: log_path.to_string_lossy().into_owned(),
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        matches!(self.state.as_str(), "running" | "starting")
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PluginSource {
     OpenVsx,
     Local,
+    /// 随 App 发布的官方内置插件（只读，不可卸载）。
+    Bundled,
 }
 
 impl PluginSource {
@@ -44,6 +93,7 @@ impl PluginSource {
         match self {
             Self::OpenVsx => "openvsx",
             Self::Local => "local",
+            Self::Bundled => "bundled",
         }
     }
 
@@ -51,12 +101,14 @@ impl PluginSource {
         match self {
             Self::OpenVsx => "Open VSX",
             Self::Local => "本地",
+            Self::Bundled => "内置",
         }
     }
 
     fn from_meta(raw: &str) -> Self {
         match raw.trim() {
             "openvsx" | "official" | "github" | "ai" => Self::OpenVsx,
+            "bundled" => Self::Bundled,
             _ => Self::Local,
         }
     }
@@ -113,10 +165,35 @@ pub fn ensure_application_root() -> Result<PathBuf, String> {
     Ok(root)
 }
 
+/// 插件安装目标：用户插件目录（打包后唯一可写）。
 pub fn ensure_extension_root() -> Result<PathBuf, String> {
-    let root = extension_root();
+    let root = user_extensions_dir();
     fs::create_dir_all(&root).map_err(|e| format!("无法创建 extensions 目录：{e}"))?;
     Ok(root)
+}
+
+/// 「我的扩展」扫描的两类根目录：用户目录优先，其次是随包内置目录。
+fn plugin_scan_roots() -> Vec<(PathBuf, PluginSource)> {
+    let bundled = bundled_extensions_dir();
+    extensions_scan_dirs()
+        .into_iter()
+        .map(|dir| {
+            let is_bundled = bundled
+                .as_ref()
+                .is_some_and(|b| same_dir(&dir, b));
+            (dir, if is_bundled { PluginSource::Bundled } else { PluginSource::Local })
+        })
+        .collect()
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
 }
 
 fn validate_plugin_id(id: &str) -> Result<String, String> {
@@ -174,6 +251,109 @@ fn read_install_meta(dir: &Path) -> Option<InstallMeta> {
     let path = dir.join(".pusa-plugin.json");
     let raw = fs::read_to_string(path).ok()?;
     serde_json::from_str(&raw).ok()
+}
+
+/// 内部插件清单：`extensions/{目录}/manifest.json`（由「创建插件」脚手架或手写生成）。
+///
+/// 新增的 `can_daemon` 等字段全部 `#[serde(default)]`，老清单不受影响。
+#[derive(Clone, Debug, Default, Deserialize)]
+struct LocalManifest {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    version: Option<String>,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    homepage: Option<String>,
+    #[serde(default)]
+    entry: Option<String>,
+    #[serde(rename = "type", default)]
+    kind: Option<String>,
+    /// 运行入口类型：python3 / node / bash；缺省按 entry 后缀推断。
+    #[serde(default)]
+    runtime: Option<String>,
+    /// 是否支持作为常驻服务启动（true 时前端展示「启动 / 关闭」）。
+    #[serde(default)]
+    can_daemon: bool,
+    /// 常驻模式追加参数。
+    #[serde(default)]
+    daemon_args: Vec<String>,
+    /// 常驻服务端口。
+    #[serde(default)]
+    daemon_port: Option<u16>,
+    /// 健康检查 URL。
+    #[serde(default)]
+    health_check: Option<String>,
+}
+
+impl LocalManifest {
+    fn daemon_spec(&self) -> Option<PluginDaemonSpec> {
+        if !self.can_daemon {
+            return None;
+        }
+        Some(PluginDaemonSpec {
+            port: self.daemon_port.filter(|p| *p != 0),
+            health_check: self
+                .health_check
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            args: self.daemon_args.clone(),
+        })
+    }
+}
+
+/// 读取并校验内部插件清单；只有 `id` / `name` 至少一个非空才算有效插件。
+fn read_local_manifest(dir: &Path) -> Option<LocalManifest> {
+    let raw = fs::read_to_string(dir.join(LOCAL_MANIFEST)).ok()?;
+    let manifest: LocalManifest = serde_json::from_str(&raw).ok()?;
+    let named = !manifest.id.trim().is_empty() || !manifest.name.trim().is_empty();
+    let has_entry = manifest.entry.as_deref().map(str::trim).is_some_and(|s| !s.is_empty());
+    if !named && !has_entry {
+        return None;
+    }
+    Some(manifest)
+}
+
+/// 内部插件的能力标签：优先 `type`，其次按入口文件后缀推断。
+fn local_manifest_label(manifest: &LocalManifest) -> Option<String> {
+    if let Some(kind) = manifest.kind.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(kind.to_ascii_uppercase());
+    }
+    let entry = manifest.entry.as_deref().unwrap_or("").to_ascii_lowercase();
+    let label = if entry.ends_with(".py") {
+        "python"
+    } else if entry.ends_with(".js") || entry.ends_with(".ts") {
+        "node"
+    } else if entry.ends_with(".sh") {
+        "shell"
+    } else {
+        return None;
+    };
+    Some(label.to_string())
+}
+
+/// 内部插件缺少描述时，用 README 首行标题兜底。
+fn readme_summary(dir: &Path) -> Option<String> {
+    let readme = ["README.md", "readme.md", "Readme.md"]
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|path| path.is_file())?;
+    let raw = fs::read_to_string(&readme).ok()?;
+    let line = raw
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())?
+        .trim_start_matches('#')
+        .trim();
+    if line.is_empty() {
+        return None;
+    }
+    Some(line.chars().take(120).collect())
 }
 
 fn write_install_meta(target: &Path, item: &PluginItem) -> Result<(), String> {
@@ -333,12 +513,29 @@ fn write_grammars_cache(dir: &Path, contributes: &ExtensionContributes) -> Resul
     fs::write(path, raw).map_err(|e| format!("写入语法贡献缓存失败：{e}"))
 }
 
-/// 扫描已安装扩展的 Grammar 贡献（目录 + `.pusa-grammars.json` / `package.json`）。
+/// 扫描已安装扩展的 Grammar 贡献（用户目录 + 内置目录；
+/// 目录内读 `.pusa-grammars.json` 或 `package.json`）。
 ///
 /// 编辑器按返回的 `dir` 与 `grammars[].path` 加载 TextMate。
 pub fn list_installed_grammar_contributes() -> Vec<InstalledGrammarContributes> {
-    let root = extension_root();
-    let Ok(entries) = fs::read_dir(&root) else {
+    let mut out: Vec<InstalledGrammarContributes> = Vec::new();
+    for (root, _) in plugin_scan_roots() {
+        for item in list_grammar_contributes_in(&root) {
+            if out
+                .iter()
+                .any(|existing| existing.contributes.extension_id == item.contributes.extension_id)
+            {
+                continue;
+            }
+            out.push(item);
+        }
+    }
+    out.sort_by(|a, b| a.contributes.extension_id.cmp(&b.contributes.extension_id));
+    out
+}
+
+fn list_grammar_contributes_in(root: &Path) -> Vec<InstalledGrammarContributes> {
+    let Ok(entries) = fs::read_dir(root) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -445,10 +642,34 @@ fn resolve_openvsx_icon(
     pick(files_icon).or_else(|| pick(top_icon))
 }
 
-/// 扫描 `extensions/` 下已安装的 VS Code 扩展（及带 `.pusa-plugin.json` 的目录）。
+/// 目录是否是一个插件：VS Code 扩展（`package.json`）、已安装元数据（`.pusa-plugin.json`），
+/// 或内部插件清单（`manifest.json`）。
+fn looks_like_plugin_dir(dir: &Path) -> bool {
+    looks_like_vscode_extension(dir)
+        || dir.join(".pusa-plugin.json").is_file()
+        || read_local_manifest(dir).is_some()
+}
+
+/// 扫描两处插件目录（用户目录 + 随包内置目录），按目录名去重（用户目录优先）。
 pub fn list_installed_ids() -> Vec<String> {
-    let root = extension_root();
-    let Ok(entries) = fs::read_dir(&root) else {
+    list_installed_ids_from(&plugin_scan_roots())
+}
+
+fn list_installed_ids_from(roots: &[(PathBuf, PluginSource)]) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for (root, _) in roots {
+        for id in list_installed_ids_in(root) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids.sort();
+    ids
+}
+
+fn list_installed_ids_in(root: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(root) else {
         return Vec::new();
     };
     let mut ids = Vec::new();
@@ -463,7 +684,7 @@ pub fn list_installed_ids() -> Vec<String> {
         if name.starts_with('.') || name.eq_ignore_ascii_case("readme.md") {
             continue;
         }
-        if looks_like_vscode_extension(&path) || path.join(".pusa-plugin.json").is_file() {
+        if looks_like_plugin_dir(&path) {
             ids.push(name.to_string());
         }
     }
@@ -514,10 +735,37 @@ fn package_display_info(dir: &Path) -> Option<(String, String, bool)> {
     Some((name, description, highlight))
 }
 
-/// 扫描已安装扩展，优先读取 `.pusa-plugin.json` / `package.json`。
+/// 「我的扩展」列表数据源：用户插件目录 + 随包内置插件目录。
+///
+/// 依次尝试 `.pusa-plugin.json`（安装元数据）→ `package.json`（VS Code 扩展）
+/// → `manifest.json`（内部插件）。同名插件以用户目录版本为准（便于市场更新覆盖内置版本）。
 pub fn list_installed_plugins() -> Vec<PluginItem> {
-    let root = extension_root();
-    let Ok(entries) = fs::read_dir(&root) else {
+    list_installed_plugins_from(&plugin_scan_roots())
+}
+
+fn list_installed_plugins_from(roots: &[(PathBuf, PluginSource)]) -> Vec<PluginItem> {
+    let mut items: Vec<PluginItem> = Vec::new();
+    for (root, origin) in roots {
+        for mut item in list_installed_plugins_in(root) {
+            if *origin == PluginSource::Bundled {
+                item.source = PluginSource::Bundled;
+            }
+            if items.iter().any(|existing| existing.id == item.id) {
+                continue;
+            }
+            items.push(item);
+        }
+    }
+    items.sort_by(|a, b| {
+        b.highlight_priority
+            .cmp(&a.highlight_priority)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    items
+}
+
+fn list_installed_plugins_in(root: &Path) -> Vec<PluginItem> {
+    let Ok(entries) = fs::read_dir(root) else {
         return Vec::new();
     };
     let mut items = Vec::new();
@@ -532,7 +780,7 @@ pub fn list_installed_plugins() -> Vec<PluginItem> {
         if dirname.starts_with('.') || dirname.eq_ignore_ascii_case("readme.md") {
             continue;
         }
-        if !looks_like_vscode_extension(&path) && !path.join(".pusa-plugin.json").is_file() {
+        if !looks_like_plugin_dir(&path) {
             continue;
         }
         let id = dirname.to_string();
@@ -540,9 +788,21 @@ pub fn list_installed_plugins() -> Vec<PluginItem> {
         let stored_icon = meta
             .as_ref()
             .and_then(|m| m.icon_url.clone().filter(|s| !s.trim().is_empty()));
-        let icon_url = stored_icon.or_else(|| package_icon_url(&path));
+        let icon_url = if stored_icon.is_some() {
+            stored_icon
+        } else if looks_like_vscode_extension(&path) {
+            package_icon_url(&path)
+        } else {
+            None
+        };
         let pkg = package_display_info(&path);
-        let (name, description, source, git_url, homepage, version, highlight) =
+        let manifest = if meta.is_none() && pkg.is_none() {
+            read_local_manifest(&path)
+        } else {
+            None
+        };
+        let daemon = manifest.as_ref().and_then(|m| m.daemon_spec());
+        let (name, description, source, git_url, homepage, version, highlight, label) =
             if let Some(m) = meta {
                 let name = if m.name.trim().is_empty() {
                     pkg.as_ref()
@@ -572,6 +832,7 @@ pub fn list_installed_plugins() -> Vec<PluginItem> {
                     homepage,
                     m.version,
                     highlight,
+                    None,
                 )
             } else if let Some((name, description, highlight)) = pkg {
                 (
@@ -590,6 +851,36 @@ pub fn list_installed_plugins() -> Vec<PluginItem> {
                     format!("https://open-vsx.org/extension/{}", id.replace('.', "/")),
                     None,
                     highlight,
+                    None,
+                )
+            } else if let Some(m) = manifest {
+                let name = if m.name.trim().is_empty() {
+                    dirname.to_string()
+                } else {
+                    m.name.clone()
+                };
+                let description = if m.description.trim().is_empty() {
+                    readme_summary(&path).unwrap_or_else(|| format!("extensions/{dirname}/"))
+                } else {
+                    m.description.clone()
+                };
+                let homepage = m
+                    .homepage
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|h| !h.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("extensions/{dirname}/"));
+                let label = local_manifest_label(&m);
+                (
+                    name,
+                    description,
+                    PluginSource::Local,
+                    String::new(),
+                    homepage,
+                    m.version.filter(|v| !v.trim().is_empty()),
+                    false,
+                    label,
                 )
             } else {
                 (
@@ -600,6 +891,7 @@ pub fn list_installed_plugins() -> Vec<PluginItem> {
                     String::new(),
                     None,
                     false,
+                    None,
                 )
             };
         items.push(PluginItem {
@@ -610,7 +902,7 @@ pub fn list_installed_plugins() -> Vec<PluginItem> {
             language: if highlight {
                 Some("语法高亮".into())
             } else {
-                None
+                label
             },
             stars: None,
             mentions: None,
@@ -620,6 +912,7 @@ pub fn list_installed_plugins() -> Vec<PluginItem> {
             highlight_priority: highlight,
             version,
             icon_url,
+            daemon,
         });
     }
     items.sort_by(|a, b| {
@@ -671,17 +964,25 @@ pub fn open_installed_plugin(id: &str) -> Result<(), String> {
     }
 }
 
-/// 卸载扩展：优先 `extensions/{id}`，否则 `applications/{id}`。
+/// 卸载扩展：用户插件目录 → 内置插件目录（拒绝）→ `applications/`。
 pub fn uninstall_plugin(id: &str) -> Result<(), String> {
     let id = validate_plugin_id(id)?;
-    let candidates = [
-        (extension_root(), "extensions"),
-        (application_root(), "applications"),
-    ];
-    for (root, label) in candidates {
+    // 卸载前停掉常驻服务，避免残留孤儿进程。
+    let _ = daemon_stop(&id);
+    let mut candidates = vec![(user_extensions_dir(), "用户插件目录", true)];
+    if let Some(bundled) = bundled_extensions_dir() {
+        candidates.push((bundled, "内置插件目录", false));
+    }
+    candidates.push((application_root(), "applications", true));
+    for (root, label, removable) in candidates {
         let target = root.join(&id);
         if !target.is_dir() {
             continue;
+        }
+        if !removable {
+            return Err(format!(
+                "「{id}」是随 App 发布的内置插件，不能卸载；可在用户插件目录安装同名插件覆盖。"
+            ));
         }
         let canonical_root = root
             .canonicalize()
@@ -690,12 +991,375 @@ pub fn uninstall_plugin(id: &str) -> Result<(), String> {
             .canonicalize()
             .map_err(|e| format!("无法解析插件目录：{e}"))?;
         if !canonical_target.starts_with(&canonical_root) || canonical_target == canonical_root {
-            return Err(format!("拒绝卸载：路径不在 {label}/ 下"));
+            return Err(format!("拒绝卸载：路径不在 {label} 下"));
         }
         fs::remove_dir_all(&canonical_target).map_err(|e| format!("卸载失败：{e}"))?;
         return Ok(());
     }
     Err(format!("未找到已安装目录：{id}"))
+}
+
+// ---------------------------------------------------------------------------
+// 插件常驻服务运行时（PluginRuntime）
+//
+// manifest.json 里 `can_daemon: true` 的插件可以由前端「启动 / 关闭」，
+// 进程由本模块托管；状态按需查询（前端轮询 / 打开详情时拉一次）。
+// 与 Open VSX 无关：Open VSX 只提供包与元信息，运行完全发生在本地。
+// ---------------------------------------------------------------------------
+
+struct DaemonProc {
+    child: std::process::Child,
+    pid: u32,
+    port: Option<u16>,
+    log_path: PathBuf,
+    started_at_ms: u128,
+    /// 保持 stdin 管道打开：App 进程退出时管道关闭，插件读到 EOF 可自行退出，避免孤儿进程。
+    _stdin: Option<std::process::ChildStdin>,
+}
+
+static DAEMONS: LazyLock<Mutex<HashMap<String, DaemonProc>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// 最近一次异常退出的原因（进程已不在，但要让前端看到 Failed 而不是 Stopped）。
+static LAST_FAILURE: LazyLock<Mutex<HashMap<String, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// 常驻服务的页面地址：优先取 `health_check` 的 origin，否则用 `daemon_port` 拼本地地址。
+/// 插件服务页在中间栏 iframe 里应加载的地址。
+///
+/// 不能返回 `http://127.0.0.1:<端口>/`：dioxus-desktop 的导航处理器会把这个 URL
+/// 交给系统默认浏览器并取消 WebView 内的导航，iframe 只会停在 `about:blank`。
+/// 所以统一走 `pusaplugin://`，由 Rust 反向代理到插件自己的 HTTP 服务。
+pub fn daemon_page_url(spec: &PluginDaemonSpec) -> Option<String> {
+    daemon_service_port(spec).map(crate::desktop::plugin_service::frame_url)
+}
+
+/// 插件服务端口：优先取 `health_check` 里的端口，其次 `daemon_port`。
+pub fn daemon_service_port(spec: &PluginDaemonSpec) -> Option<u16> {
+    spec.health_check
+        .as_deref()
+        .and_then(port_from_url)
+        .or(spec.port)
+}
+
+/// `http://127.0.0.1:18260/health` → `18260`。
+fn port_from_url(url: &str) -> Option<u16> {
+    let rest = url.trim().split_once("://").map_or(url.trim(), |(_, rest)| rest);
+    let authority = rest.split('/').next().unwrap_or("");
+    match authority.rsplit_once(':') {
+        Some((_, port)) => port.parse::<u16>().ok(),
+        None => None,
+    }
+}
+
+fn daemons_lock() -> std::sync::MutexGuard<'static, HashMap<String, DaemonProc>> {
+    DAEMONS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn failures_lock() -> std::sync::MutexGuard<'static, HashMap<String, String>> {
+    LAST_FAILURE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn now_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+/// 插件日志文件：`<用户数据目录>/plugin-logs/{id}.log`。
+pub fn daemon_log_path(id: &str) -> PathBuf {
+    let dir = super::files::app_data_dir().join("plugin-logs");
+    let _ = fs::create_dir_all(&dir);
+    dir.join(format!("{}.log", sanitize_dir_name(id)))
+}
+
+fn daemon_status_of(proc: &mut DaemonProc, state: &str) -> PluginDaemonStatus {
+    let uptime = now_ms().saturating_sub(proc.started_at_ms) / 1000;
+    PluginDaemonStatus {
+        state: state.into(),
+        pid: Some(proc.pid),
+        port: proc.port,
+        message: format!("PID {} · 已运行 {uptime}s", proc.pid),
+        log_path: proc.log_path.to_string_lossy().into_owned(),
+    }
+}
+
+/// 查询常驻服务状态；顺带回收已经退出的子进程。
+pub fn daemon_status(id: &str) -> PluginDaemonStatus {
+    let Ok(id) = validate_plugin_id(id) else {
+        return PluginDaemonStatus::default();
+    };
+    let log_path = daemon_log_path(&id);
+
+    enum Probe {
+        Absent,
+        Alive(PluginDaemonStatus),
+        Dead(Option<i32>),
+        Err(String),
+    }
+
+    let probe = {
+        let mut map = daemons_lock();
+        match map.get_mut(&id) {
+            None => Probe::Absent,
+            Some(proc) => match proc.child.try_wait() {
+                Ok(None) => Probe::Alive(daemon_status_of(proc, "running")),
+                Ok(Some(exit)) => Probe::Dead(exit.code()),
+                Err(e) => Probe::Err(e.to_string()),
+            },
+        }
+    };
+
+    let log_str = || log_path.to_string_lossy().into_owned();
+    match probe {
+        Probe::Alive(status) => status,
+        Probe::Dead(code) => {
+            daemons_lock().remove(&id);
+            if code == Some(0) {
+                failures_lock().remove(&id);
+                PluginDaemonStatus::stopped(&log_path)
+            } else {
+                let message = format!("进程已退出（code {}）", code.unwrap_or(-1));
+                failures_lock().insert(id.clone(), message.clone());
+                PluginDaemonStatus {
+                    state: "failed".into(),
+                    pid: None,
+                    port: None,
+                    message,
+                    log_path: log_str(),
+                }
+            }
+        }
+        Probe::Err(e) => PluginDaemonStatus {
+            state: "failed".into(),
+            pid: None,
+            port: None,
+            message: format!("无法查询进程状态：{e}"),
+            log_path: log_str(),
+        },
+        Probe::Absent => match failures_lock().get(&id).cloned() {
+            Some(message) => PluginDaemonStatus {
+                state: "failed".into(),
+                pid: None,
+                port: None,
+                message,
+                log_path: log_str(),
+            },
+            None => PluginDaemonStatus::stopped(&log_path),
+        },
+    }
+}
+
+/// 解析启动命令：显式 `runtime` 优先，其次按 `entry` 后缀推断解释器。
+fn daemon_command(
+    manifest: &LocalManifest,
+    dir: &Path,
+    args: &[String],
+) -> Result<(String, Vec<String>), String> {
+    let entry = manifest
+        .entry
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("manifest.json 缺少 entry，无法作为常驻服务启动")?;
+    let ext = Path::new(entry)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let runtime = manifest
+        .runtime
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| match ext.as_str() {
+            "py" => "python3".to_string(),
+            "js" | "mjs" | "cjs" => "node".to_string(),
+            "sh" => "bash".to_string(),
+            _ => String::new(),
+        });
+
+    let entry_path = dir.join(entry);
+    if !entry_path.is_file() {
+        return Err(format!("入口文件不存在：{}", entry_path.display()));
+    }
+    let mut argv: Vec<String> = Vec::new();
+    let program = if runtime.is_empty() {
+        entry_path.to_string_lossy().into_owned()
+    } else {
+        argv.push(entry_path.to_string_lossy().into_owned());
+        runtime
+    };
+    argv.extend(args.iter().cloned());
+    Ok((program, argv))
+}
+
+fn spawn_daemon_process(
+    program: &str,
+    argv: &[String],
+    dir: &Path,
+    id: &str,
+    port: Option<u16>,
+    log_path: &Path,
+) -> std::io::Result<std::process::Child> {
+    let log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)?;
+    let mut cmd = Command::new(program);
+    cmd.args(argv)
+        .current_dir(dir)
+        .env("PUSA_PLUGIN_ID", id)
+        .env("PUSA_PLUGIN_DIR", dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::from(log.try_clone()?))
+        .stderr(Stdio::from(log));
+    if let Some(port) = port {
+        cmd.env("PUSA_PLUGIN_PORT", port.to_string());
+    }
+    cmd.spawn()
+}
+
+/// 启动插件常驻服务。已在运行时直接返回当前状态。
+pub async fn daemon_start(id: &str) -> Result<PluginDaemonStatus, String> {
+    let id = validate_plugin_id(id)?;
+    let status = daemon_status(&id);
+    if status.is_running() {
+        return Ok(status);
+    }
+    let dir = plugin_dir(&id)?;
+    let manifest = read_local_manifest(&dir)
+        .ok_or_else(|| format!("「{id}」没有 manifest.json，无法启动常驻服务"))?;
+    let spec = manifest
+        .daemon_spec()
+        .ok_or_else(|| format!("「{id}」未声明 can_daemon: true"))?;
+    let (program, argv) = daemon_command(&manifest, &dir, &spec.args)?;
+
+    let log_path = daemon_log_path(&id);
+    let mut log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .map_err(|e| format!("打开插件日志失败：{e}"))?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let _ = writeln!(
+        log,
+        "\n--- {stamp} start: {program} {} (cwd: {}) ---",
+        argv.join(" "),
+        dir.display()
+    );
+
+    drop(log);
+
+    // GUI 启动的 App PATH 很短（常常没有 /opt/homebrew/bin），解释器找不到时补几个常见路径。
+    let mut child = match spawn_daemon_process(&program, &argv, &dir, &id, spec.port, &log_path) {
+        Ok(child) => child,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !program.contains('/') => {
+            let mut spawned = None;
+            for prefix in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
+                let candidate = Path::new(prefix).join(&program);
+                if !candidate.is_file() {
+                    continue;
+                }
+                if let Ok(child) = spawn_daemon_process(
+                    &candidate.to_string_lossy(),
+                    &argv,
+                    &dir,
+                    &id,
+                    spec.port,
+                    &log_path,
+                ) {
+                    spawned = Some(child);
+                    break;
+                }
+            }
+            spawned.ok_or_else(|| {
+                format!("启动失败：找不到解释器 {program}（请安装或改 manifest 的 runtime）")
+            })?
+        }
+        Err(e) => return Err(format!("启动失败：{e}（请确认系统里有可用的 {program}）")),
+    };
+    let pid = child.id();
+    let stdin = child.stdin.take();
+
+    // 给进程 300ms 起步窗口，立刻退出多半是入口参数或依赖问题。
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    if let Some(exit) = child
+        .try_wait()
+        .map_err(|e| format!("无法查询启动结果：{e}"))?
+    {
+        let message = format!(
+            "启动后立即退出（code {}），详见日志 {}",
+            exit.code().unwrap_or(-1),
+            log_path.display()
+        );
+        failures_lock().insert(id.clone(), message.clone());
+        return Ok(PluginDaemonStatus {
+            state: "failed".into(),
+            pid: None,
+            port: None,
+            message,
+            log_path: log_path.to_string_lossy().into_owned(),
+        });
+    }
+
+    failures_lock().remove(&id);
+    let mut proc = DaemonProc {
+        child,
+        pid,
+        port: spec.port,
+        log_path: log_path.clone(),
+        started_at_ms: now_ms(),
+        _stdin: stdin,
+    };
+    let status = daemon_status_of(&mut proc, "running");
+    daemons_lock().insert(id, proc);
+    Ok(status)
+}
+
+/// 关闭插件常驻服务（kill + wait）。
+pub fn daemon_stop(id: &str) -> Result<PluginDaemonStatus, String> {
+    let id = validate_plugin_id(id)?;
+    let proc = daemons_lock().remove(&id);
+    let log_path = daemon_log_path(&id);
+    match proc {
+        Some(mut p) => {
+            let _ = p.child.kill();
+            let _ = p.child.wait();
+            failures_lock().remove(&id);
+            Ok(PluginDaemonStatus::stopped(&log_path))
+        }
+        None => Ok(daemon_status(&id)),
+    }
+}
+
+/// App 退出时统一回收常驻服务（供桌面端关闭流程调用）。
+///
+/// 当前 `desktop/src/main.rs` 没有窗口关闭钩子，进程退出时子进程通过
+/// stdin 管道 EOF 自行退出；保留该入口给后续接入退出事件。
+#[allow(dead_code)]
+pub fn shutdown_all_daemons() {
+    let drained: Vec<(String, DaemonProc)> = daemons_lock().drain().collect();
+    for (_, mut proc) in drained {
+        let _ = proc.child.kill();
+        let _ = proc.child.wait();
+    }
+}
+
+/// 在系统默认程序中打开插件日志（排查启动失败用）。
+pub fn open_daemon_log(id: &str) -> Result<PathBuf, String> {
+    let id = validate_plugin_id(id)?;
+    let path = daemon_log_path(&id);
+    if !path.is_file() {
+        return Err("暂无日志，先把插件启动一次".into());
+    }
+    super::files::open_in_default_app(&path)?;
+    Ok(path)
 }
 
 pub fn is_highlight_extension(
@@ -911,6 +1575,7 @@ fn openvsx_item_to_plugin(
         highlight_priority: highlight,
         version,
         icon_url,
+        daemon: None,
     };
     item.installed = installed.iter().any(|x| x == &id);
     item
@@ -1250,7 +1915,9 @@ pub fn is_vscode_extension_install(id: &str) -> bool {
     let Ok(id) = validate_plugin_id(id) else {
         return false;
     };
-    let dir = extension_root().join(&id);
+    let Ok(dir) = plugin_dir(&id) else {
+        return false;
+    };
     if looks_like_vscode_extension(&dir) {
         return true;
     }
@@ -1323,7 +1990,12 @@ const SMART_UI_SCAN_BUDGET: usize = 18_000;
 /// 已安装扩展/应用目录：优先 `extensions/{id}`，其次 `applications/{id}`。
 pub fn plugin_dir(id: &str) -> Result<PathBuf, String> {
     let id = validate_plugin_id(id)?;
-    for root in [extension_root(), application_root()] {
+    let mut roots = vec![user_extensions_dir()];
+    if let Some(bundled) = bundled_extensions_dir() {
+        roots.push(bundled);
+    }
+    roots.push(application_root());
+    for root in roots {
         let path = root.join(&id);
         if path.is_dir() {
             return Ok(path.canonicalize().unwrap_or(path));
@@ -1354,74 +2026,6 @@ pub fn load_smart_ui(id: &str) -> Result<Option<protocol::PluginSmartUiDto>, Str
         // 损坏或空缓存：当作未缓存，触发重新生成。
         Ok(_) | Err(_) => Ok(None),
     }
-}
-
-/// 是否已有有效的 `.pusa-smart-ui.json` 缓存。
-pub fn has_smart_ui_cache(id: &str) -> bool {
-    matches!(load_smart_ui(id), Ok(Some(_)))
-}
-
-/// 尚未缓存智能 UI 的已安装应用 id 列表（跳过 VS Code / Open VSX 扩展）。
-pub fn list_ids_missing_smart_ui() -> Vec<String> {
-    // 智能 UI 面向 applications/ 脚手架应用；VS Code 扩展无脚本面板需求。
-    let app_root = application_root();
-    let Ok(entries) = fs::read_dir(&app_root) else {
-        return Vec::new();
-    };
-    let mut ids = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if name.starts_with('.') {
-            continue;
-        }
-        if is_vscode_extension_install(name) {
-            continue;
-        }
-        if !has_smart_ui_cache(name) {
-            ids.push(name.to_string());
-        }
-    }
-    ids
-}
-
-/// 有缓存则读取，否则扫描项目并用 LLM 生成后写入 `applications/{id}/.pusa-smart-ui.json`。
-pub async fn ensure_smart_ui(id: &str, model: &str) -> Result<protocol::PluginSmartUiDto, String> {
-    if let Some(dto) = load_smart_ui(id)? {
-        return Ok(dto);
-    }
-    generate_smart_ui(id, model).await
-}
-
-/// 为所有缺少缓存的已安装应用依次生成智能 UI。
-/// 返回 `(成功数, 失败列表)`；若无 API Key 等致命错误会提前停止。
-pub async fn ensure_missing_smart_uis(
-    model: &str,
-) -> Result<(usize, Vec<(String, String)>), String> {
-    let missing = list_ids_missing_smart_ui();
-    if missing.is_empty() {
-        return Ok((0, Vec::new()));
-    }
-    let mut ok = 0usize;
-    let mut errs = Vec::new();
-    for id in missing {
-        match ensure_smart_ui(&id, model).await {
-            Ok(_) => ok += 1,
-            Err(e) => {
-                let fatal = e.contains("API Key") || e.contains("openai_api_key_missing");
-                errs.push((id, e));
-                if fatal {
-                    break;
-                }
-            }
-        }
-    }
-    Ok((ok, errs))
 }
 
 /// 将智能 UI 原子写入 `.pusa-smart-ui.json`（先写临时文件再 rename）。
@@ -1874,5 +2478,243 @@ mod tests {
             Some("pnpm install")
         );
         assert_eq!(super::yarn_script_to_pnpm("dev"), "pnpm run dev");
+    }
+
+    fn temp_ext_root(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "pusa-ext-test-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn internal_manifest_plugin_appears_in_installed_list() {
+        let root = temp_ext_root("manifest");
+        let dir = root.join("temu-product-selector");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("manifest.json"),
+            r#"{
+              "id": "temu-product-selector",
+              "name": "跨境选品助手",
+              "version": "0.1.0",
+              "description": "按条件筛选 Temu 商品",
+              "type": "cli",
+              "entry": "selector.py"
+            }"#,
+        )
+        .unwrap();
+
+        assert_eq!(super::list_installed_ids_in(&root), vec![
+            "temu-product-selector".to_string()
+        ]);
+        let items = super::list_installed_plugins_in(&root);
+        assert_eq!(items.len(), 1);
+        let item = &items[0];
+        assert_eq!(item.id, "temu-product-selector");
+        assert_eq!(item.name, "跨境选品助手");
+        assert_eq!(item.description, "按条件筛选 Temu 商品");
+        assert_eq!(item.version.as_deref(), Some("0.1.0"));
+        assert_eq!(item.language.as_deref(), Some("CLI"));
+        assert_eq!(item.source, super::PluginSource::Local);
+        assert!(item.installed);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn manifest_name_falls_back_to_dirname_and_readme() {
+        let root = temp_ext_root("fallback");
+        let dir = root.join("my-tool");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("manifest.json"),
+            r#"{ "version": "2.0.0", "entry": "run.py" }"#,
+        )
+        .unwrap();
+        fs::write(dir.join("README.md"), "# 我的工具\n\n说明\n").unwrap();
+        let items = super::list_installed_plugins_in(&root);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, "my-tool");
+        assert_eq!(items[0].description, "我的工具");
+        assert_eq!(items[0].language.as_deref(), Some("python"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn dirs_without_manifest_or_package_are_ignored() {
+        let root = temp_ext_root("ignore");
+        fs::create_dir_all(root.join("plain-dir")).unwrap();
+        fs::write(root.join("plain-dir/README.md"), "# x\n").unwrap();
+        fs::create_dir_all(root.join("bad-json")).unwrap();
+        fs::write(root.join("bad-json/manifest.json"), "not json").unwrap();
+        assert!(super::list_installed_ids_in(&root).is_empty());
+        assert!(super::list_installed_plugins_in(&root).is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn vscode_package_json_plugin_is_still_listed() {
+        let root = temp_ext_root("vscode");
+        let dir = root.join("publisher.ext");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("package.json"),
+            r#"{"publisher":"publisher","name":"ext","displayName":"Ext","description":"d"}"#,
+        )
+        .unwrap();
+        let items = super::list_installed_plugins_in(&root);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, "Ext");
+        assert_eq!(items[0].source, super::PluginSource::OpenVsx);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn user_dir_wins_over_bundled_and_bundled_is_labelled() {
+        let user = temp_ext_root("merge-user");
+        let bundled = temp_ext_root("merge-bundled");
+        for (root, desc) in [(&user, "用户版"), (&bundled, "内置版")] {
+            let dir = root.join("dup-plugin");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("manifest.json"),
+                format!(r#"{{"id":"dup-plugin","name":"Dup","description":"{desc}"}}"#),
+            )
+            .unwrap();
+        }
+        let only = bundled.join("official-plugin");
+        fs::create_dir_all(&only).unwrap();
+        fs::write(
+            only.join("manifest.json"),
+            r#"{"id":"official-plugin","name":"Official"}"#,
+        )
+        .unwrap();
+
+        let roots = vec![
+            (user.clone(), super::PluginSource::Local),
+            (bundled.clone(), super::PluginSource::Bundled),
+        ];
+        let items = super::list_installed_plugins_from(&roots);
+        let dup = items.iter().find(|i| i.id == "dup-plugin").unwrap();
+        assert_eq!(dup.description, "用户版");
+        assert_eq!(dup.source, super::PluginSource::Local);
+        let official = items.iter().find(|i| i.id == "official-plugin").unwrap();
+        assert_eq!(official.source, super::PluginSource::Bundled);
+        assert_eq!(official.source.label(), "内置");
+
+        assert_eq!(
+            super::list_installed_ids_from(&roots),
+            vec!["dup-plugin".to_string(), "official-plugin".to_string()]
+        );
+        let _ = fs::remove_dir_all(&user);
+        let _ = fs::remove_dir_all(&bundled);
+    }
+
+    #[test]
+    fn manifest_without_can_daemon_still_loads() {
+        let dir = std::env::temp_dir().join(format!("pusa-daemon-schema-old-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("manifest.json"),
+            r#"{"id":"old-plugin","name":"Old","entry":"main.py"}"#,
+        )
+        .unwrap();
+        let manifest = super::read_local_manifest(&dir).expect("老 manifest 仍然有效");
+        assert!(manifest.daemon_spec().is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn manifest_can_daemon_parses_spec() {
+        let dir = std::env::temp_dir().join(format!("pusa-daemon-schema-new-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("manifest.json"),
+            r#"{
+                "id": "new-plugin", "name": "New", "entry": "server.py", "runtime": "python3",
+                "can_daemon": true, "daemon_args": ["--daemon"],
+                "daemon_port": 18260, "health_check": "http://127.0.0.1:18260/health"
+            }"#,
+        )
+        .unwrap();
+        fs::write(dir.join("server.py"), "print('hi')\n").unwrap();
+        let manifest = super::read_local_manifest(&dir).unwrap();
+        let spec = manifest.daemon_spec().unwrap();
+        assert_eq!(spec.port, Some(18260));
+        assert_eq!(spec.args, vec!["--daemon".to_string()]);
+        assert_eq!(spec.health_check.as_deref(), Some("http://127.0.0.1:18260/health"));
+        let (program, argv) = super::daemon_command(&manifest, &dir, &spec.args).unwrap();
+        assert_eq!(program, "python3");
+        assert_eq!(argv.len(), 2);
+        assert!(argv[0].ends_with("server.py"), "argv[0] = {}", argv[0]);
+        assert_eq!(argv[1], "--daemon");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore = "会真的启动 python 常驻服务，需手动运行"]
+    fn daemon_runtime_smoke() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let started = super::daemon_start("temu-product-selector")
+                .await
+                .expect("启动 temu-product-selector");
+            assert_eq!(started.state, "running", "{started:?}");
+            println!("started: {started:?}");
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            let live = super::daemon_status("temu-product-selector");
+            assert_eq!(live.state, "running", "{live:?}");
+            println!("live: {live:?}");
+            let stopped = super::daemon_stop("temu-product-selector").unwrap();
+            assert_eq!(stopped.state, "stopped");
+            println!("stopped: {stopped:?}");
+        });
+    }
+
+    #[test]
+    fn daemon_page_url_uses_proxy_protocol() {
+        let spec = super::PluginDaemonSpec {
+            port: Some(18260),
+            health_check: Some("http://127.0.0.1:18260/health".into()),
+            args: Vec::new(),
+        };
+        assert_eq!(
+            super::daemon_page_url(&spec).as_deref(),
+            Some("pusaplugin://p18260.localhost/")
+        );
+        let no_health = super::PluginDaemonSpec {
+            port: Some(9),
+            health_check: None,
+            args: Vec::new(),
+        };
+        assert_eq!(
+            super::daemon_page_url(&no_health).as_deref(),
+            Some("pusaplugin://p9.localhost/")
+        );
+        assert_eq!(super::daemon_service_port(&spec), Some(18260));
+    }
+
+    #[test]
+    fn daemon_command_infers_runtime_from_entry_suffix() {
+        let dir = std::env::temp_dir().join(format!("pusa-daemon-infer-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("server.js"), "console.log('hi')\n").unwrap();
+        let manifest = super::LocalManifest {
+            entry: Some("server.js".into()),
+            ..Default::default()
+        };
+        let (program, argv) = super::daemon_command(&manifest, &dir, &[]).unwrap();
+        assert_eq!(program, "node");
+        assert_eq!(argv.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

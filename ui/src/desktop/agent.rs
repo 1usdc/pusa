@@ -3,7 +3,7 @@
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 use once_cell::sync::Lazy;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-use protocol::{ChatTurnRequest, SseEvent};
+use protocol::{ChatTurnRequest, SseEvent, SseFrame};
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 use shared::RuntimeContext;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
@@ -132,20 +132,34 @@ pub async fn desktop_chat_stream(
     on_event: &mut impl FnMut(SseEvent),
 ) -> anyhow::Result<()> {
     let ctx = runtime_ctx()?;
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<SseEvent>();
+    // 停止按钮走「优雅取消」而不是直接 abort 任务：前者能让 Agent 在检查点
+    // 把本轮收尾成 `cancelled` 并落库，后者会留下 status=running 的残留。
+    let cancel_ctx = ctx.clone();
+    let conversation_id = req
+        .conversation_id
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "default".to_string());
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<SseFrame>();
     let worker = tokio::spawn(async move { ctx.run_chat_turn(req, tx).await });
 
     loop {
         if abort.is_aborted() {
+            let _ = cancel_ctx.cancel_conversation_run(&conversation_id).await;
+            // 给 Agent 最多 2 秒把剩余事件吐完并落库；超时才硬 abort。
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                while rx.recv().await.is_some() {}
+            })
+            .await;
             worker.abort();
             return Ok(());
         }
         tokio::select! {
             biased;
             _ = abort.wait() => {}
-            ev = rx.recv() => {
-                match ev {
-                    Some(ev) => on_event(ev),
+            frame = rx.recv() => {
+                match frame {
+                    Some(frame) => on_event(frame.event),
                     None => break,
                 }
             }
@@ -153,6 +167,7 @@ pub async fn desktop_chat_stream(
     }
 
     if abort.is_aborted() {
+        let _ = cancel_ctx.cancel_conversation_run(&conversation_id).await;
         worker.abort();
         return Ok(());
     }

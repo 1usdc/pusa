@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use crate::desktop::files::extension_root;
+use crate::desktop::files::extensions_scan_dirs;
 use crate::desktop::plugins::list_installed_grammar_contributes;
 
 const MAX_GRAMMAR_BYTES: u64 = 1_500_000;
@@ -199,17 +199,17 @@ impl Cache {
     }
 
     fn ensure_index(&mut self) {
-        let root = extension_root();
+        let roots = extensions_scan_dirs();
         let now = Instant::now();
-        if self.ready && self.root == root && now.duration_since(self.checked) < INDEX_TTL {
+        let stamp = roots_stamp(&roots);
+        if self.ready && self.stamp == stamp && now.duration_since(self.checked) < INDEX_TTL {
             return;
         }
         self.checked = now;
-        let stamp = dir_stamp(&root);
-        if self.ready && self.root == root && self.stamp == stamp {
+        if self.ready && self.stamp == stamp {
             return;
         }
-        self.root = root;
+        self.root = roots.first().cloned().unwrap_or_default();
         self.stamp = stamp;
         self.by_ext.clear();
         self.by_filename.clear();
@@ -327,6 +327,17 @@ fn dir_stamp(root: &Path) -> u64 {
         }
     }
     n ^ max_m.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
+/// 多个插件根目录的组合指纹（用户目录 + 内置目录任一变化都会触发重建）。
+fn roots_stamp(roots: &[PathBuf]) -> u64 {
+    let mut stamp = 0u64;
+    for root in roots {
+        stamp = stamp
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            .wrapping_add(dir_stamp(root));
+    }
+    stamp
 }
 
 fn normalize_ext(ext: &str) -> String {

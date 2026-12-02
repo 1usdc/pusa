@@ -16,7 +16,7 @@ mod version;
 mod web;
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-mod desktop;
+pub(crate) mod desktop;
 
 /// 桌面端 `pusapreview://` 自定义协议：给 HTML 文件夹内置预览加载相对资源。
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
@@ -26,6 +26,10 @@ pub fn serve_html_preview(uri: &str) -> Result<(&'static str, Vec<u8>), u16> {
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 pub const HTML_PREVIEW_PROTOCOL: &str = desktop::html_preview::PROTOCOL_NAME;
+
+/// 桌面入口用：主窗口与回撤分叉窗口共用同一套 `Config`。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+pub use desktop::multi_window::{startup_config, WindowIconPixels};
 
 // favicon：浏览器原生 .ico（多尺寸打包，桌面浏览器最兼容）
 #[cfg(any(

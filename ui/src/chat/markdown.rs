@@ -2,24 +2,15 @@
 
 use std::path::Path;
 
+use crate::shell::style::{
+    CHAT_CODE, CHAT_CODE_ACTIONS, CHAT_CODE_BTN, CHAT_CODE_META, CHAT_CODE_PRE, CHAT_CODE_RUN_BTN,
+    CHAT_CODE_TOOLBAR, CHAT_ERROR_ICON, CHAT_MD, CHAT_MD_BODY, CHAT_MD_CHUNK, CHAT_MD_ERROR,
+};
 use dioxus::prelude::*;
-use dioxus_free_icons::icons::ld_icons::{LdCircleX, LdCopy};
+use dioxus_free_icons::icons::ld_icons::{LdCircleX, LdCopy, LdPlay};
 use dioxus_free_icons::Icon;
 use pulldown_cmark::html;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
-use crate::shell::style::{
-    CHAT_CODE,
-    CHAT_CODE_ACTIONS,
-    CHAT_CODE_BTN,
-    CHAT_CODE_META,
-    CHAT_CODE_PRE,
-    CHAT_CODE_TOOLBAR,
-    CHAT_ERROR_ICON,
-    CHAT_MD,
-    CHAT_MD_BODY,
-    CHAT_MD_CHUNK,
-    CHAT_MD_ERROR,
-};
 
 /// 剥离正文开头的错误标记（历史消息里的 ❌），改由 SVG 图标渲染。
 fn split_leading_error_mark(content: &str) -> (bool, String) {
@@ -128,6 +119,104 @@ fn is_known_lang(token: &str) -> bool {
             | "console"
             | "output"
     )
+}
+
+/// 围栏标注为 shell 系语言：可直接在终端执行。
+fn is_shell_lang(lang: &str) -> bool {
+    let head = lang
+        .trim()
+        .to_ascii_lowercase()
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_string();
+    matches!(
+        head.as_str(),
+        "sh" | "bash"
+            | "shell"
+            | "zsh"
+            | "fish"
+            | "ksh"
+            | "dash"
+            | "ash"
+            | "powershell"
+            | "pwsh"
+            | "ps1"
+            | "cmd"
+            | "bat"
+            | "batch"
+            | "terminal"
+            | "cli"
+    )
+}
+
+/// 常见命令行首词；未标语言的代码块靠它判断“这段能不能直接跑”。
+const SHELL_COMMAND_HEADS: &[&str] = &[
+    "cd", "ls", "pwd", "cat", "echo", "printf", "mkdir", "touch", "cp", "mv", "rm", "rmdir", "ln",
+    "chmod", "chown", "find", "grep", "sed", "awk", "sort", "head", "tail", "wc", "xargs", "tee",
+    "git", "gh", "npm", "npx", "pnpm", "yarn", "bun", "node", "deno", "cargo", "rustc", "rustup",
+    "dx", "just", "make", "python", "python3", "pip", "pip3", "uv", "poetry", "go", "java", "javac",
+    "mvn", "gradle", "dotnet", "ruby", "gem", "curl", "wget", "ssh", "scp", "rsync", "tar", "zip",
+    "unzip", "docker", "docker-compose", "kubectl", "helm", "brew", "apt", "apt-get", "yum", "dnf",
+    "pacman", "systemctl", "service", "launchctl", "ps", "kill", "killall", "pkill", "df", "du",
+    "free", "env", "export", "source", "alias", "sudo", "su", "code", "vim", "nvim", "nano", "tmux",
+    "screen", "ping", "nc", "nmap", "lsof", "netstat", "ifconfig", "sh", "bash", "zsh", "ffmpeg",
+    "openssl", "base64", "jq", "yq", "whoami", "uname", "date", "history", "clear", "exit",
+    "open", "mv", "cp",
+];
+
+/// 未标语言时：每一行的行首都像命令（允许空行与注释），才认为是命令块。
+fn looks_like_shell_script(code: &str) -> bool {
+    let mut saw_command = false;
+    for raw in code.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
+            continue;
+        }
+        let head = line.split_whitespace().next().unwrap_or("");
+        let head = head
+            .trim_start_matches('$')
+            .trim_start_matches('>')
+            .trim_start_matches('%')
+            .trim_start_matches('❯');
+        if head.is_empty() {
+            continue;
+        }
+        let known = SHELL_COMMAND_HEADS.contains(&head)
+            || head.starts_with("./")
+            || head.starts_with("../")
+            || (head.starts_with('/') && !head.ends_with('/'))
+            || head.starts_with('~');
+        if !known {
+            return false;
+        }
+        saw_command = true;
+    }
+    saw_command
+}
+
+/// 送进终端前去掉行首提示符（`$ ` / `> ` / `❯ ` / `% `），并丢弃空行。
+fn command_for_run(code: &str) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for raw in code.lines() {
+        let trimmed = raw.trim_start();
+        let mut line = trimmed.to_string();
+        for prompt in ["$ ", "$", "> ", "% ", "❯ "] {
+            if let Some(rest) = trimmed.strip_prefix(prompt) {
+                line = rest.trim_start().to_string();
+                break;
+            }
+        }
+        let line = line.trim_end().to_string();
+        if !line.trim().is_empty() {
+            lines.push(line);
+        }
+    }
+    lines.join("\n")
+}
+
+fn is_runnable_command(lang: &str, code: &str) -> bool {
+    is_shell_lang(lang) || (lang.trim().is_empty() && looks_like_shell_script(code))
 }
 
 fn looks_like_path(s: &str) -> bool {
@@ -356,7 +445,12 @@ fn copy_code_to_clipboard(text: String) {
 
 /// 助手/用户气泡正文：Markdown + 可复制代码块。
 #[component]
-pub fn ChatMarkdownBody(content: String) -> Element {
+pub fn ChatMarkdownBody(
+    content: String,
+    /// 传入后代码块右上角出现「运行」：点击把命令交给终端执行。
+    #[props(default)]
+    on_run_command: Option<EventHandler<String>>,
+) -> Element {
     let (is_error, body) = split_leading_error_mark(&content);
     let parts = parse_chat_md_parts(&body);
 
@@ -392,6 +486,7 @@ pub fn ChatMarkdownBody(content: String) -> Element {
                                 lang,
                                 path_hint,
                                 code,
+                                on_run: on_run_command.clone(),
                             }
                         },
                     }
@@ -402,7 +497,12 @@ pub fn ChatMarkdownBody(content: String) -> Element {
 }
 
 #[component]
-fn ChatCodeBlock(lang: String, path_hint: Option<String>, code: String) -> Element {
+fn ChatCodeBlock(
+    lang: String,
+    path_hint: Option<String>,
+    code: String,
+    on_run: Option<EventHandler<String>>,
+) -> Element {
     let path_label = path_hint.as_deref().unwrap_or("").trim().to_string();
     let header_right = if path_label.is_empty() {
         if lang.is_empty() {
@@ -425,6 +525,26 @@ fn ChatCodeBlock(lang: String, path_hint: Option<String>, code: String) -> Eleme
                     }
                 }
                 div { class: CHAT_CODE_ACTIONS,
+                    if let Some(on_run) = on_run.clone() {
+                        if is_runnable_command(&lang, &code) {
+                            button {
+                                r#type: "button",
+                                class: CHAT_CODE_RUN_BTN,
+                                title: "在终端运行",
+                                aria_label: "在终端运行",
+                                onclick: {
+                                    let code = code.clone();
+                                    let on_run = on_run.clone();
+                                    move |evt: MouseEvent| {
+                                        evt.stop_propagation();
+                                        on_run.call(command_for_run(&code));
+                                    }
+                                },
+                                Icon { icon: LdPlay, width: 12, height: 12, fill: "currentColor" }
+                                span { "运行" }
+                            }
+                        }
+                    }
                     button {
                         r#type: "button",
                         class: CHAT_CODE_BTN,

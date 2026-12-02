@@ -55,7 +55,7 @@ pusa/
 ├── desktop/           # 桌面入口与资源
 ├── server/            # HTTP API 入口
 ├── applications/       # 外部应用安装目录（git clone / 本地脚手架）
-├── extensions/         # 内部插件目录（约定中）
+├── extensions/         # 内置官方插件目录（dev 读取；市场安装写入用户插件目录）
 ├── skills/            # Agent 技能包（SKILL.md）
 ├── scripts/           # just 调用的 shell 脚本
 ├── docker/            # 容器与环境变量
@@ -73,7 +73,7 @@ pusa/
 | 目录 | 类型 | 用途 |
 |------|------|------|
 | `skills/` | 内容 | Agent 可加载技能 |
-| `extensions/` | 内容 | 产品内部插件 |
+| `extensions/` | 内容 | 内置官方插件（dev 扫描；市场安装写用户目录 `AnotherClaw/extensions`） |
 | `applications/` | 内容 | 外部/本地应用；含 `.pusa-plugin.json`、`.pusa-smart-ui.json` |
 
 ---
@@ -135,6 +135,7 @@ ui/src/
 ├── icons.rs               # 自定义 SVG 图标
 ├── shell/                 # 主控制台骨架
 │   ├── console.rs         # 三栏布局、会话历史、标题栏开关等
+│   ├── checkpoints_bridge.rs # 快照/回撤的平台门面（native 真做，web 降级为不可用）
 │   ├── browser.rs         # Pusa 浏览器标签（地址栏 + iframe，右键菜单打开）
 │   ├── files.rs           # FILES 树、文件编辑器、行内 diff
 │   ├── syntax.rs          # 代码语法高亮
@@ -144,7 +145,7 @@ ui/src/
 ├── chat/                  # 聊天传输、Markdown、思考轨迹、附件
 ├── persona/               # 人设相关 UI
 ├── web/                   # 仅 WASM：鉴权、设置、LLM 配置、prefs
-├── desktop/               # 仅 native：本机 agent、文件、终端、插件、窗口
+├── desktop/               # 仅 native：本机 agent、文件、终端、插件、多窗口、checkpoint 快照
 └── components/            # 少量通用组件（主要 web）
 ```
 
@@ -173,7 +174,7 @@ Feature 开关（见 `ui/Cargo.toml`）：
 | `desktop` | `desktop/src/main.rs` | 配置窗口 / Dock 图标 / boot HTML 后 launch |
 | `server` | `server/src/main.rs` | Axum 路由 + `RuntimeContext` + 策略调度线程 |
 
-桌面资源：`desktop/assets/`（图标、`boot-index.html`）。
+桌面资源：`desktop/assets/`（图标）、`ui/assets/boot-index.html`（冷启动骨架，主窗口与分叉窗口共用）。
 
 ---
 
@@ -285,6 +286,7 @@ CI：`.github/workflows/`（桌面打包已改为本机流程，不再走 Action
 | 我的应用 / 智能 UI | `ui/src/shell/plugins.rs`、`ui/src/desktop/plugins.rs` |
 | 聊天 Markdown / 思考轨迹 | `ui/src/chat/` |
 | 桌面窗口 / 终端 / 本机 FS | `ui/src/desktop/`、`desktop/src/main.rs` |
+| 快照与回撤（checkpoint） | 引擎 `ui/src/desktop/checkpoints.rs`、分叉窗口 `ui/src/desktop/multi_window.rs`、UI 接线 `ui/src/shell/checkpoints_bridge.rs` + `ui/src/shell/console.rs` |
 | Web 设置 / 鉴权 | `ui/src/web/` |
 | 样式（Tailwind v4） | 手写入口 `ui/assets/css/app.css`（生成产物 `styles.css`，勿手改）；设计令牌 `colors.css`；迁移中的旧样式 `main.css`（逐模块删除中） |
 | 技能包内容 | `skills/` |

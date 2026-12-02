@@ -169,6 +169,7 @@ impl RuntimeContext {
                 "strategy_semantic_parse_stream",
                 json!({ "req": req }),
                 move |js| {
+                    // 这条流不参与会话日志（seq 固定 0），按事件本体解析即可。
                     if let Ok(ev) = serde_json::from_str::<protocol::SseEvent>(js) {
                         let _ = tx.send(ev);
                     }
@@ -510,10 +511,55 @@ impl RuntimeContext {
             .await
     }
 
+    /// 取消指定 run：进程内立即生效，同时写 DB 的 `cancel_requested`（覆盖跨进程 / 跨副本）。
+    pub async fn cancel_agent_run(&self, run_id: i64) -> Result<bool> {
+        self.call_json_async("cancel_agent_run", json!({ "run_id": run_id }))
+            .await
+    }
+
+    /// 按会话取消（UI 只知道会话 ID 时用）。
+    pub async fn cancel_conversation_run(&self, conversation_id: &str) -> Result<usize> {
+        self.call_json_async(
+            "cancel_conversation_run",
+            json!({ "conversation_id": conversation_id }),
+        )
+        .await
+    }
+
+    /// 断线续传：取该会话 `seq > after_seq` 的事件日志。
+    pub async fn conversation_events(
+        &self,
+        conversation_id: &str,
+        after_seq: u64,
+        limit: usize,
+    ) -> Result<Vec<protocol::ConversationEventDto>> {
+        self.call_json_async(
+            "conversation_events",
+            json!({
+                "conversation_id": conversation_id,
+                "after_seq": after_seq,
+                "limit": limit,
+            }),
+        )
+        .await
+    }
+
+    /// 该会话当前被哪个 run 占用。
+    pub async fn active_agent_run(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Option<protocol::ActiveAgentRunDto>> {
+        self.call_json_async(
+            "active_agent_run",
+            json!({ "conversation_id": conversation_id }),
+        )
+        .await
+    }
+
     pub async fn run_chat_turn(
         &self,
         req: protocol::ChatTurnRequest,
-        tx: mpsc::UnboundedSender<protocol::SseEvent>,
+        tx: mpsc::UnboundedSender<protocol::SseFrame>,
     ) -> Result<()> {
         self.run_chat_turn_with_client_headers(req, tx, None, None)
             .await
@@ -522,7 +568,7 @@ impl RuntimeContext {
     pub async fn run_chat_turn_with_client_headers(
         &self,
         req: protocol::ChatTurnRequest,
-        tx: mpsc::UnboundedSender<protocol::SseEvent>,
+        tx: mpsc::UnboundedSender<protocol::SseFrame>,
         client_api_key: Option<String>,
         client_openai_v1_base: Option<String>,
     ) -> Result<()> {
@@ -540,8 +586,12 @@ impl RuntimeContext {
                     "client_openai_v1_base": client_openai_v1_base,
                 }),
                 move |js| {
-                    if let Ok(ev) = serde_json::from_str::<protocol::SseEvent>(js) {
-                        let _ = tx.send(ev);
+                    // 帧 = 事件对象 + `seq`；解析失败说明上游吐了非 JSON，直接丢。
+                    if let Some(frame) = serde_json::from_str::<serde_json::Value>(js)
+                        .ok()
+                        .and_then(protocol::SseFrame::from_json_value)
+                    {
+                        let _ = tx.send(frame);
                     }
                 },
             )

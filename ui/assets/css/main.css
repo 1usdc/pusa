@@ -37,6 +37,12 @@ select {
     font-family: var(--font-sans-display);
 }
 
+/* 无层的上面那条会压过 @layer utilities 里的 `.font-mono`，编辑器输入层因此变成比例字体：
+   光标与选框按 sans 排布、正文按 mono 绘制，长行尾部就点不到。这里把输入层的高亮字体回正。 */
+textarea[data-editor-textarea] {
+    font-family: var(--font-mono);
+}
+
 /* App-wide：与 index.html body 一致的浅色渐变底 */
 body {
     margin: 0;

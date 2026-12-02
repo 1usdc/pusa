@@ -109,6 +109,10 @@ if [[ -d "${ROOT}/target/dx" ]]; then
 fi
 echo "✓ 已保留 ${dist_app}，已删除 target/dx 中间包"
 
+# extensions/ 与 skills/ 是开发期专用目录，源码里的不会被 dx 打进 bundle；这里兜底校验，
+# 一旦将来有人往 [bundle].resources 或打包脚本里塞了源码目录，发版直接失败。
+bash "${ROOT}/scripts/check-bundle-clean.sh" "${dist_app}"
+
 echo "== 3) 嵌入 libpusa_core.dylib =="
 bash "${ROOT}/scripts/embed-pusa-core-macos.sh"
 

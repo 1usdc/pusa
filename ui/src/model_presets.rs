@@ -64,11 +64,7 @@ pub const MODEL_PROVIDER_PRESETS: &[ModelProviderPreset] = &[
         api_format: LlmApiProvider::Anthropic,
         key_placeholder: "sk-ant-…",
         keys_url: "https://console.anthropic.com/settings/keys",
-        default_models: &[
-            "claude-sonnet-4-5",
-            "claude-opus-4-1",
-            "claude-haiku-4-5",
-        ],
+        default_models: &["claude-sonnet-4-5", "claude-opus-4-1", "claude-haiku-4-5"],
     },
     ModelProviderPreset {
         name: "智谱 GLM",
@@ -92,7 +88,11 @@ pub const MODEL_PROVIDER_PRESETS: &[ModelProviderPreset] = &[
         api_format: LlmApiProvider::Openai,
         key_placeholder: "sk-…",
         keys_url: "https://platform.moonshot.cn/console/api-keys",
-        default_models: &["kimi-k2-0905-preview", "kimi-k2-turbo-preview", "moonshot-v1-128k"],
+        default_models: &[
+            "kimi-k2-0905-preview",
+            "kimi-k2-turbo-preview",
+            "moonshot-v1-128k",
+        ],
     },
     ModelProviderPreset {
         name: "阿里云百炼 Qwen",
@@ -116,7 +116,11 @@ pub const MODEL_PROVIDER_PRESETS: &[ModelProviderPreset] = &[
         api_format: LlmApiProvider::Openai,
         key_placeholder: "sk-or-…",
         keys_url: "https://openrouter.ai/settings/keys",
-        default_models: &["openai/gpt-4.1", "anthropic/claude-sonnet-4.5", "qwen/qwen3-coder"],
+        default_models: &[
+            "openai/gpt-4.1",
+            "anthropic/claude-sonnet-4.5",
+            "qwen/qwen3-coder",
+        ],
     },
     ModelProviderPreset {
         name: "Ora (ora.ai)",

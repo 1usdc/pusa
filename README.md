@@ -4,7 +4,7 @@ Pusa 是一套 Agent 控制台，同时提供**桌面端**与 **Web** 两种形�
 
 ## 官网下载
 
-前往 [官网](https://1usdc.github.io/pusa/) 下载安装包：
+前往 [官方网站](https://1usdc.github.io/pusa/) 下载安装包：
 
 ![Pusa 官网首页：版本号与下载入口](assets/readme/homepage.png)
 
@@ -34,7 +34,7 @@ Pusa 是一套 Agent 控制台，同时提供**桌面端**与 **Web** 两种形�
 - **对话**：与 Agent 聊天，配置模型与密钥
 - **工作区（桌面）**：打开本机项目，浏览、编辑文件，使用内置终端
 - **技能库**：浏览、安装并装备 Agent 技能
-- **插件市场（桌面）**：从 Open VSX 搜索、安装扩展到工作区 `extensions/`
+- **插件市场（桌面）**：从 Open VSX 搜索扩展，安装到用户插件目录（dev 另会读取项目 `extensions/` 作为内置插件）；`manifest.json` 声明 `can_daemon` 的插件可在详情页「启动 / 关闭」常驻服务
 - **内置浏览器**：在应用内打开网页
 
 Web 端侧重对话与技能；本机文件、终端和扩展安装请使用桌面应用。

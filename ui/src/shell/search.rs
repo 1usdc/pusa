@@ -84,7 +84,10 @@ struct SearchOutcome {
     error: Option<String>,
 }
 
-#[cfg_attr(not(all(feature = "native", not(target_arch = "wasm32"))), allow(dead_code))]
+#[cfg_attr(
+    not(all(feature = "native", not(target_arch = "wasm32"))),
+    allow(dead_code)
+)]
 #[derive(Clone, Debug)]
 struct SearchRequest {
     root: String,

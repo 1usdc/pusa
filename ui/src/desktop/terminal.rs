@@ -3,9 +3,15 @@
 
 use std::io::{Read, Write};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 
+use crate::shell::style::{
+    TERMINAL_ADD_PUSA_BTN, TERMINAL_BODY_XTERM, TERMINAL_ERROR, TERMINAL_MAIN, TERMINAL_PANEL,
+    TERMINAL_RESIZER, TERMINAL_SESSION_BTN, TERMINAL_SESSION_CLOSE, TERMINAL_SESSION_RAIL,
+    TERMINAL_TOOLBAR, TERMINAL_TOOLBAR_ACTIONS, TERMINAL_TOOLBAR_BTN, TERMINAL_TOOLBAR_TITLE,
+    TERMINAL_XTERM_HOST,
+};
 use dioxus::prelude::*;
 use dioxus_free_icons::icons::ld_icons::{
     LdChevronDown, LdChevronUp, LdPlus, LdSquareTerminal, LdX,
@@ -13,24 +19,10 @@ use dioxus_free_icons::icons::ld_icons::{
 use dioxus_free_icons::Icon;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use serde::Deserialize;
-use crate::shell::style::{
-    TERMINAL_ADD_PUSA_BTN,
-    TERMINAL_BODY_XTERM,
-    TERMINAL_ERROR,
-    TERMINAL_MAIN,
-    TERMINAL_PANEL,
-    TERMINAL_RESIZER,
-    TERMINAL_SESSION_BTN,
-    TERMINAL_SESSION_CLOSE,
-    TERMINAL_SESSION_RAIL,
-    TERMINAL_TOOLBAR,
-    TERMINAL_TOOLBAR_ACTIONS,
-    TERMINAL_TOOLBAR_BTN,
-    TERMINAL_TOOLBAR_TITLE,
-    TERMINAL_XTERM_HOST,
-};
 
 const MAX_SCROLLBACK_BYTES: usize = 400_000;
+/// 随聊天请求附带的终端快照上限（尾部字节数）。
+const SNAPSHOT_MAX_BYTES: usize = 64_000;
 ///  bump 后强制重装 xterm 桥（选区 / Add to Pusa / 主题等）。
 const XTERM_BRIDGE_VERSION: u32 = 13;
 
@@ -937,6 +929,29 @@ pub fn DesktopTerminal(
     let mut selection_lines = use_signal(|| None::<(u32, u32)>);
     let mut xterm_size = use_signal(|| None::<(u16, u16)>);
 
+    // 把当前会话尾部镜像到全局，供 chat 层随请求附带终端快照。
+    // 面板卸载时清空，避免请求带上过期终端的残留内容。
+    use_drop(|| {
+        if let Ok(mut slot) = scrollback_mirror().lock() {
+            *slot = None;
+        }
+    });
+    use_effect(move || {
+        let snap = active_id
+            .read()
+            .and_then(|id| {
+                sessions
+                    .read()
+                    .iter()
+                    .find(|s| s.id == id)
+                    .map(|s| tail_bytes(&s.scrollback.read(), SNAPSHOT_MAX_BYTES))
+            })
+            .filter(|s| !s.is_empty());
+        if let Ok(mut slot) = scrollback_mirror().lock() {
+            *slot = snap;
+        }
+    });
+
     // 安装 xterm 桥：键盘 → PTY，resize → PTY，选区 → Add to Pusa。
     use_effect(move || {
         if bridge_version() >= XTERM_BRIDGE_VERSION {
@@ -1335,9 +1350,53 @@ pub fn DesktopTerminal(
     }
 }
 
+/// 终端快照桥：`DesktopTerminal` 挂载后把「读当前会话尾部」的回调登记到这里，
+/// 供 chat 层在发送请求时附带给 Agent 工具 `read_terminal_error` 使用。
+/// 终端面板未挂载时返回 `None`（如 Web 端或从未打开过终端）。
+///
+/// 回调里不能碰 Dioxus 运行时（调用方可能在任意上下文），因此登记的是
+/// 组件侧写入的全局快照镜像，而不是信号本身。
+static SCROLLBACK_MIRROR: OnceLock<std::sync::Mutex<Option<String>>> = OnceLock::new();
+
+fn scrollback_mirror() -> &'static std::sync::Mutex<Option<String>> {
+    SCROLLBACK_MIRROR.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// 读取集成终端当前会话的尾部原文（可能含 ANSI）。
+/// 供 chat 层附带终端快照；从未渲染终端时返回 `None`。
+pub fn read_active_terminal_tail() -> Option<String> {
+    scrollback_mirror().lock().ok().and_then(|s| s.clone())
+}
+
+/// 截取字节缓冲区尾部 `max_bytes`，按行边界对齐（丢弃首行残片）。
+fn tail_bytes(buf: &[u8], max_bytes: usize) -> String {
+    if buf.is_empty() {
+        return String::new();
+    }
+    let start = buf.len().saturating_sub(max_bytes);
+    let start = if start == 0 {
+        0
+    } else {
+        buf[start..]
+            .iter()
+            .position(|b| *b == b'\n')
+            .map(|rel| start + rel + 1)
+            .unwrap_or(start)
+    };
+    String::from_utf8_lossy(&buf[start..]).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{append_pty_scrollback, MAX_SCROLLBACK_BYTES};
+    use super::{append_pty_scrollback, tail_bytes, MAX_SCROLLBACK_BYTES};
+
+    #[test]
+    fn tail_bytes_aligns_to_line_start() {
+        let buf = b"aaaa\nbbbb\ncccc\n".to_vec();
+        assert_eq!(tail_bytes(&buf, 6), "cccc\n");
+        assert_eq!(tail_bytes(&buf, 1000), "aaaa\nbbbb\ncccc\n");
+        assert_eq!(tail_bytes(&[], 10), "");
+    }
 
     #[test]
     fn clear_sequence_is_kept_for_xterm() {

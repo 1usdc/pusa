@@ -88,6 +88,16 @@ pub struct ChatTurnRequest {
     /// Ask 模式为 true：不进入工具循环。旧 core 可忽略未知字段。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub disable_tools: bool,
+    /// 集成终端回滚缓冲区尾部（原始 PTY 文本，可能含 ANSI）。
+    /// 仅供 `read_terminal_error` 工具使用；桌面端终端面板有输出时 UI 每轮都会附带，
+    /// 为 `None` 时 core 不向模型暴露该工具。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_scrollback: Option<String>,
+    /// 客户端幂等键：同一 `(conversation_id, client_turn_id)` 只允许创建一条 run。
+    /// 重试同一轮时带上同一个值，core 会拒绝重复建 run 并回 `TurnRejected{duplicate_turn}`。
+    /// 缺省为 `None`（旧客户端不传，按「不做幂等」处理）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_turn_id: Option<String>,
 }
 
 /// 会话列表中的摘要。
@@ -138,6 +148,49 @@ pub struct AgentRunDetailDto {
     pub steps: Vec<AgentRunStepDetailDto>,
 }
 
+/// 单次模型调用的 token 用量，全部取自上游响应的 `usage` 字段（真值，不估算）。
+///
+/// 细节字段按厂商能力可选：OpenAI 形代理缺 `prompt_tokens_details` /
+/// `completion_tokens_details` 时为 `None`，UI 据此隐藏对应占比，而不是当作 0。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenUsageDto {
+    /// 输入总量：OpenAI `prompt_tokens`；Anthropic `input_tokens` + 缓存两类。
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    /// 命中上下文缓存的输入 token（OpenAI `cached_tokens`；Anthropic `cache_read_input_tokens`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<i64>,
+    /// 思考/推理输出 token（OpenAI `reasoning_tokens`；Anthropic 不单独上报，故为 `None`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_output_tokens: Option<i64>,
+}
+
+impl TokenUsageDto {
+    /// 把另一个样本按字段取较大值合并。
+    ///
+    /// 同一次调用里 `usage` 可能出现在多帧且为累计语义（部分代理每帧都带），
+    /// 相加会翻倍，因此统一用 max 合并。
+    pub fn merge_max(&mut self, other: &TokenUsageDto) {
+        self.input_tokens = self.input_tokens.max(other.input_tokens);
+        self.output_tokens = self.output_tokens.max(other.output_tokens);
+        self.cached_input_tokens = max_opt(self.cached_input_tokens, other.cached_input_tokens);
+        self.reasoning_output_tokens =
+            max_opt(self.reasoning_output_tokens, other.reasoning_output_tokens);
+    }
+
+    /// 输入与输出都是 0（上游没回 usage）时视为无数据，UI 不显示。
+    pub fn is_empty(&self) -> bool {
+        self.input_tokens == 0 && self.output_tokens == 0
+    }
+}
+
+fn max_opt(a: Option<i64>, b: Option<i64>) -> Option<i64> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(x.max(y)),
+        (x, y) => x.or(y),
+    }
+}
+
 /// 单轮 Agent 循环详情。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentRunStepDetailDto {
@@ -160,6 +213,9 @@ pub struct AgentRunStepDetailDto {
     /// 调度间隙、锁等待等剩余阻塞耗时。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block_ms: Option<i64>,
+    /// 本步模型调用的 token 用量（核心从上游 `usage` 原样回传）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<TokenUsageDto>,
     pub tools: Vec<AgentToolCallDetailDto>,
 }
 
@@ -177,6 +233,155 @@ pub struct AgentToolCallDetailDto {
     pub completed_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<i64>,
+}
+
+/// 自动拆分子任务的执行状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SubtaskStatus {
+    /// 还没开始。
+    #[default]
+    Pending,
+    /// 正在执行。
+    Running,
+    /// 已完成（UI 上文字划掉并变灰）。
+    Done,
+    /// 执行失败/中断。
+    Failed,
+}
+
+/// 一条自动拆分出来的子任务。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubtaskDto {
+    /// 0 起的序号，与 `SubtaskUpdate` 对应。
+    pub index: usize,
+    /// 子任务描述（一句话，来自拆分模型）。
+    pub text: String,
+    #[serde(default)]
+    pub status: SubtaskStatus,
+}
+
+/// Agent 单次运行的状态。落库为 `agent_runs.status` 的文本值。
+///
+/// 状态机（只允许下列迁移，其它一律拒绝）：
+/// ```text
+/// queued  -> running | cancelled
+/// running -> completed | error | cancelled | interrupted
+/// 其余终态 -> 无（终态不可再迁移）
+/// ```
+/// 兼容说明：历史库里失败态写作 `error`，因此 [`Self::Failed`] 的文本值仍是 `error`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentRunStatus {
+    /// 已创建 run（已写入 user 消息），正在抢占会话互斥。
+    Queued,
+    /// 已抢到会话互斥，Agent 循环执行中。
+    Running,
+    Completed,
+    /// 失败（历史值 `error`）。
+    Failed,
+    /// 主动取消（用户停止 / 上层取消）。
+    Cancelled,
+    /// 进程崩溃或心跳超时后被回收。
+    Interrupted,
+}
+
+impl AgentRunStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Failed => "error",
+            Self::Cancelled => "cancelled",
+            Self::Interrupted => "interrupted",
+        }
+    }
+
+    /// 解析落库文本；未知值按 [`Self::Failed`] 处理（宁可视为异常结束，也不当成进行中）。
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim() {
+            "queued" => Self::Queued,
+            "running" => Self::Running,
+            "completed" => Self::Completed,
+            "cancelled" => Self::Cancelled,
+            "interrupted" => Self::Interrupted,
+            _ => Self::Failed,
+        }
+    }
+
+    pub fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            Self::Completed | Self::Failed | Self::Cancelled | Self::Interrupted
+        )
+    }
+
+    pub fn can_transition_to(self, next: Self) -> bool {
+        match self {
+            Self::Queued => matches!(next, Self::Running | Self::Cancelled),
+            Self::Running => matches!(
+                next,
+                Self::Completed | Self::Failed | Self::Cancelled | Self::Interrupted
+            ),
+            _ => false,
+        }
+    }
+}
+
+/// 一条带序号的事件帧：`seq` 在会话内单调递增，用于断线续传与事件日志对齐。
+///
+/// 线上格式 = [`SseEvent`] 的 JSON 对象再并入一个 `"seq"` 字段；旧客户端解析时
+/// 未知字段会被忽略，因此向后兼容。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SseFrame {
+    pub seq: u64,
+    pub event: SseEvent,
+}
+
+impl SseFrame {
+    pub fn new(seq: u64, event: SseEvent) -> Self {
+        Self { seq, event }
+    }
+
+    /// 序列化为「事件对象 + seq」的 JSON 值。
+    pub fn to_json_value(&self) -> serde_json::Value {
+        let mut value = serde_json::to_value(&self.event).unwrap_or(serde_json::Value::Null);
+        if let serde_json::Value::Object(map) = &mut value {
+            map.insert("seq".to_string(), serde_json::Value::from(self.seq));
+        }
+        value
+    }
+
+    /// 从「事件对象 + seq」的 JSON 值还原；缺 `seq` 时按 0 处理（兼容旧事件）。
+    pub fn from_json_value(value: serde_json::Value) -> Option<Self> {
+        let seq = value.get("seq").and_then(|v| v.as_u64()).unwrap_or(0);
+        let event = serde_json::from_value::<SseEvent>(value).ok()?;
+        Some(Self { seq, event })
+    }
+}
+
+/// 会话事件日志中的一条（`conversation_events` 的行）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationEventDto {
+    pub conversation_id: String,
+    pub seq: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<i64>,
+    /// 事件类型，等于 [`SseEvent`] 的 `type` 标签（如 `answer_delta`）。
+    pub kind: String,
+    /// 完整事件 JSON（含 `seq`），可直接交给客户端当 SSE 帧消费。
+    pub payload: String,
+    pub created_at: i64,
+}
+
+/// 会话当前占用的 run 摘要（用于重连或「先到先得」判断）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveAgentRunDto {
+    pub run_id: i64,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heartbeat_at: Option<i64>,
 }
 
 /// SSE `data:` 行 JSON（与 UI 事件一一对应）。
@@ -206,6 +411,9 @@ pub enum SseEvent {
         io_ms: Option<i64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         block_ms: Option<i64>,
+        /// 本步模型调用的 token 用量；上游没回 usage 时缺省。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<TokenUsageDto>,
     },
     AgentFinalizing,
     /// 当前 Agent 步的模型输出增量（仅思考面板）。
@@ -243,10 +451,71 @@ pub enum SseEvent {
         assistant_message_id: i64,
         agent_run_id: i64,
     },
+    /// 长任务自动拆分的结果：一次下发全部子任务（初始均为 pending）。
+    SubtaskPlan {
+        tasks: Vec<SubtaskDto>,
+    },
+    /// 单条子任务的进度变更（running / done / failed）。
+    SubtaskUpdate {
+        index: usize,
+        status: SubtaskStatus,
+    },
+    /// 心跳：模型长时间无输出时由服务端定时下发，只用于保活/判活。
+    /// 客户端收到即视为链路活跃，可以直接忽略其内容。
+    Heartbeat,
     Done,
     Error {
         message: String,
     },
+    /// 本轮 run 正式开始：已创建 run、已抢到会话互斥、状态机进入 `running`。
+    /// 客户端可据此把 `run_id` 绑定到当前气泡，用于后续取消 / 重连 / 对账。
+    RunStarted {
+        run_id: i64,
+        conversation_id: String,
+    },
+    /// 本轮被取消（用户停止、会话互斥丢失或收到取消指令）。
+    /// `reason` 是机器可读码：`user_cancel` / `conversation_busy` / `shutdown`。
+    RunCancelled {
+        run_id: i64,
+        reason: String,
+    },
+    /// 本轮未能进入执行：会话被别的 run 占用、重复提交或状态机拒绝。
+    /// 客户端应拉一次消息/run 详情自愈，而不是继续等流。
+    TurnRejected {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run_id: Option<i64>,
+        /// 机器可读原因：`conversation_busy` / `duplicate_turn` / `invalid_state`。
+        reason: String,
+        #[serde(default)]
+        detail: String,
+    },
+}
+
+impl SseEvent {
+    /// 事件类型标签（与 serde 的 `type` 标签一致），用于事件日志的 `kind` 列。
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::AgentStepStart { .. } => "agent_step_start",
+            Self::AgentThinking { .. } => "agent_thinking",
+            Self::AgentObserving { .. } => "agent_observing",
+            Self::AgentStepDone { .. } => "agent_step_done",
+            Self::AgentFinalizing => "agent_finalizing",
+            Self::ThinkingDelta { .. } => "thinking_delta",
+            Self::AnswerDelta { .. } => "answer_delta",
+            Self::Delta { .. } => "delta",
+            Self::ToolStart { .. } => "tool_start",
+            Self::ToolResult { .. } => "tool_result",
+            Self::TurnPersisted { .. } => "turn_persisted",
+            Self::SubtaskPlan { .. } => "subtask_plan",
+            Self::SubtaskUpdate { .. } => "subtask_update",
+            Self::Heartbeat => "heartbeat",
+            Self::Done => "done",
+            Self::Error { .. } => "error",
+            Self::RunStarted { .. } => "run_started",
+            Self::RunCancelled { .. } => "run_cancelled",
+            Self::TurnRejected { .. } => "turn_rejected",
+        }
+    }
 }
 
 /// GET/PUT `/v1/persona` 正文。
@@ -847,6 +1116,12 @@ mod tests {
             cpu_ms: Some(80),
             io_ms: Some(10),
             block_ms: Some(9),
+            usage: Some(TokenUsageDto {
+                input_tokens: 1200,
+                output_tokens: 80,
+                cached_input_tokens: Some(1024),
+                reasoning_output_tokens: Some(30),
+            }),
         };
         let done_json = serde_json::to_string(&done).unwrap();
         assert_eq!(serde_json::from_str::<SseEvent>(&done_json).unwrap(), done);
@@ -875,6 +1150,12 @@ mod tests {
                 cpu_ms: Some(900),
                 io_ms: Some(250),
                 block_ms: Some(50),
+                usage: Some(TokenUsageDto {
+                    input_tokens: 5000,
+                    output_tokens: 320,
+                    cached_input_tokens: None,
+                    reasoning_output_tokens: Some(200),
+                }),
                 tools: vec![AgentToolCallDetailDto {
                     id: 3,
                     tool_call_id: "call-1".into(),
@@ -893,6 +1174,44 @@ mod tests {
         assert_eq!(decoded, detail);
     }
 
+    /// 旧核心（vendor 里的 cdylib）不会带 `usage`，新 UI 必须仍能解出来。
+    #[test]
+    fn agent_step_done_without_usage_decodes_as_none() {
+        let legacy = r#"{"type":"agent_step_done","index":1,"model_output":"x","duration_ms":12}"#;
+        let ev = serde_json::from_str::<SseEvent>(legacy).unwrap();
+        match ev {
+            SseEvent::AgentStepDone { usage, .. } => assert_eq!(usage, None),
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+
+    /// 同一轮多帧 usage 是累计语义，合并取较大值而不是相加。
+    #[test]
+    fn token_usage_merge_keeps_largest_sample() {
+        let mut acc = TokenUsageDto {
+            input_tokens: 1000,
+            output_tokens: 10,
+            cached_input_tokens: Some(512),
+            reasoning_output_tokens: None,
+        };
+        acc.merge_max(&TokenUsageDto {
+            input_tokens: 1000,
+            output_tokens: 40,
+            cached_input_tokens: None,
+            reasoning_output_tokens: Some(25),
+        });
+        assert_eq!(
+            acc,
+            TokenUsageDto {
+                input_tokens: 1000,
+                output_tokens: 40,
+                cached_input_tokens: Some(512),
+                reasoning_output_tokens: Some(25),
+            }
+        );
+        assert!(TokenUsageDto::default().is_empty());
+    }
+
     #[test]
     fn chat_turn_ask_mode_serializes_disable_tools() {
         let req = ChatTurnRequest {
@@ -903,6 +1222,7 @@ mod tests {
             max_agent_steps: Some(1),
             mode: ChatTurnMode::Ask,
             disable_tools: true,
+            terminal_scrollback: None,
         };
         let json = serde_json::to_string(&req).unwrap();
         assert!(json.contains("\"mode\":\"ask\""));
