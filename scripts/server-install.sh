@@ -17,7 +17,7 @@
 #   --prefix uba9            镜像命名空间（默认 uba9）
 #   --platform linux/arm64   镜像架构（默认按 uname -m 自动判断）
 #   --with-watchtower        开启 5 分钟自动拉新镜像
-#   --install-docker         没装 docker 时自动用官方脚本安装
+#   --install-docker         没装 docker 时自动安装（失败依次回退 GitHub/阿里云、Gitee 国内源）
 #   --no-openai              跳过 OPENAI_API_KEY 交互（用它自己的环境变量/后续手填）
 set -euo pipefail
 
@@ -53,6 +53,26 @@ info() { printf '\033[36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33m!!\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
+# —— Docker 安装：官方源失败时自动回退国内可用源 ——
+install_docker() {
+  local spec label url
+  for spec in \
+    "官方脚本|https://get.docker.com" \
+    "GitHub 官方脚本 + 阿里云包源|https://raw.githubusercontent.com/docker/docker-install/master/install.sh" \
+    "Gitee 镜像 + 阿里云包源|https://gitee.com/tech-shrimp/docker_installer/releases/download/latest/linux.sh"; do
+    label="${spec%%|*}"
+    url="${spec#*|}"
+    info "安装 Docker（${label}）"
+    if curl -fsSL "${url}" | sh -s -- --mirror Aliyun; then
+      command -v docker >/dev/null 2>&1 && return 0
+      warn "${label} 执行完但未找到 docker，继续下一个源"
+    else
+      warn "${label} 失败，继续下一个源"
+    fi
+  done
+  die "Docker 安装失败：官方源与国内回退源都不可用，请手动安装后重试"
+}
+
 # —— 架构 ——
 if [[ -z "${PLATFORM}" ]]; then
   case "$(uname -m)" in
@@ -66,10 +86,9 @@ info "目标架构：${PLATFORM}（$(uname -m)）"
 # —— docker ——
 if ! command -v docker >/dev/null 2>&1; then
   if (( INSTALL_DOCKER )); then
-    info "安装 Docker（官方脚本）"
-    curl -fsSL https://get.docker.com | sh
+    install_docker
   else
-    die "未安装 Docker。先执行安装，或加 --install-docker 让脚本代装：
+    die "未安装 Docker。先执行安装，或加 --install-docker 让脚本代装（含国内源回退）：
   curl -fsSL https://get.docker.com | sh"
   fi
 fi
