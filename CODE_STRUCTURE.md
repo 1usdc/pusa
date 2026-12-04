@@ -73,7 +73,7 @@ pusa/
 | 目录 | 类型 | 用途 |
 |------|------|------|
 | `skills/` | 内容 | Agent 可加载技能 |
-| `extensions/` | 内容 | 内置官方插件（dev 扫描；市场安装写用户目录 `AnotherClaw/extensions`） |
+| `extensions/` | 内容 | 内置官方插件（dev 扫描；市场安装写用户目录 `pusa/extensions`） |
 | `applications/` | 内容 | 外部/本地应用；含 `.pusa-plugin.json`、`.pusa-smart-ui.json` |
 
 ---
@@ -225,7 +225,7 @@ UI (chat facade)
 | `just web` | 启动 Web（`scripts/web.sh`） |
 | `just server` | 启动 API（`scripts/server.sh`） |
 | `just desktop` | 桌面热重载（`scripts/desktop.sh`） |
-| `just desktop-mac` | 本机 macOS 打包 → Velopack 包（`scripts/desktop-mac.sh`；`VELOPACK=0` 回退 DMG） |
+| `just desktop-mac` | 本机 macOS 打包 → Velopack 包（`scripts/desktop-mac.sh`） |
 | `just desktop-windows` | 本机 Windows 打包 → Velopack 包（默认不签名；`SIGN=1` → Azure Trusted Signing；`VELOPACK=0` 回退 NSIS） |
 | `just release-mac` | macOS 发版（tag 取自 `desktop/Cargo.toml`；可选 `BUILD=1`；有 Velopack 产物时 `vpk upload github`） |
 | `just release-windows` | Windows 发版（`scripts/release-windows.ps1`；可选 `BUILD=1`） |
@@ -251,7 +251,7 @@ CI：`.github/workflows/`（桌面打包已改为本机流程，不再走 Action
 
 - `desktop/src/main.rs`：`main()` 首行 `velopack::VelopackApp::build().run()`，处理安装/卸载/更新后首启钩子；非 Velopack 安装时为空操作。
 - `ui/src/desktop/updater.rs`：Velopack 薄封装（`manager` / `check` / `download` / `apply_and_restart` / `pending_restart`），全部阻塞调用，需在 `spawn_blocking` 里跑；`GITHUB_REPO_URL` 与脚本 `VPK_REPO_URL` 一致。
-- `ui/src/shell/status_bar.rs`：状态机 `Checking → Downloading{pct} → RestartReady`（失败 → `Failed`，退化为跳发布页）。检查后**后台静默下载**（delta 优先，自动回退全量），下载完成后版本号变为「重启更新」，点击即退出→应用→重启；每小时重查一次。非 Velopack 安装（`dx serve` / 旧 DMG）走 GitHub Release API，只显示「(+1)」并跳转发布页。
+- `ui/src/shell/status_bar.rs`：状态机 `Checking → Downloading{pct} → RestartReady`（失败 → `Failed`，退化为跳发布页）。检查后**后台静默下载**（delta 优先，自动回退全量），下载完成后版本号变为「重启更新」，点击即退出→应用→重启；每小时重查一次。非 Velopack 安装（`dx serve` / 裸 `cargo run`）走 GitHub Release API，只显示「(+1)」并跳转发布页。
 
 **打包**（`scripts/velopack-pack-mac.sh` / `scripts/velopack-pack-windows.ps1`，由 `desktop-mac.sh` / `desktop-windows.ps1` 默认调用）
 
@@ -262,7 +262,7 @@ CI：`.github/workflows/`（桌面打包已改为本机流程，不再走 Action
 **发布**（`scripts/release-mac.sh` / `scripts/release-windows.ps1`）
 
 - 检测到 `desktop/dist/velopack/releases.<channel>.json` 即走 `vpk upload github --merge`，把安装器、`.nupkg` 与 `releases.<channel>.json` 一起挂到 `desktop-vX.Y.Z` 的 GitHub Release 资产；mac / win 可先后上传到同一个 Release。
-- 没有 Velopack 产物时回退到旧的 `gh release upload`（`*.dmg` / `*-setup.exe`）。
+- macOS 发版必须先有 Velopack 产物，否则报错退出；Windows 仍可回退到旧的 `gh release upload`（`*-setup.exe`）。
 
 **前置依赖**：.NET 8 SDK（mac `brew install --cask dotnet-sdk`，win `winget install Microsoft.DotNet.SDK.8`）+ `dotnet tool install -g vpk`，并确保 `~/.dotnet/tools` 在 `PATH`。
 
@@ -270,7 +270,7 @@ CI：`.github/workflows/`（桌面打包已改为本机流程，不再走 Action
 
 - packId 固定为 `Pusa`（安装目录 / 缓存目录 / Windows 注册表键），发布后不可再改。
 - 旧非 Velopack 安装的用户只能看到「(+1)」跳到发布页，手动装一次当前 `.dmg` 后才有应用内更新。
-- vpk 会在注入 `UpdateMac` 后统一对 `.app` 深签，因此交给 `velopack-pack-mac.sh` 的 `.app` **不能预先 codesign**（`VELOPACK=1` 时 `desktop-mac.sh` 不再调用 `macos-sign-notarize.sh`）。
+- vpk 会在注入 `UpdateMac` 后统一对 `.app` 深签，因此交给 `velopack-pack-mac.sh` 的 `.app` **不能预先 codesign**。
 
 ---
 

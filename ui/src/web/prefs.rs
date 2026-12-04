@@ -7,12 +7,12 @@
 #![cfg(all(target_arch = "wasm32", feature = "web"))]
 
 /// 聊天栏当前选中的模型 ID（如 `gpt-5.4`、`claude-haiku-4-5`）。
-const CHAT_MODEL_KEY: &str = "anotherclaw_chat_model";
-const CHAT_AGENT_MODE_KEY: &str = "anotherclaw_chat_agent_mode";
+const CHAT_MODEL_KEY: &str = "pusa_chat_model";
+const CHAT_AGENT_MODE_KEY: &str = "pusa_chat_agent_mode";
 /// 中间栏已打开标签页缓存（JSON：`{ tabs, active_id }`）。
-const CENTER_TABS_KEY: &str = "anotherclaw_center_tabs";
+const CENTER_TABS_KEY: &str = "pusa_center_tabs";
 /// 侧栏文件树展开/选中状态（JSON：`{ root, expanded, selected_path }`）。
-const FILE_TREE_KEY: &str = "anotherclaw_file_tree";
+const FILE_TREE_KEY: &str = "pusa_file_tree";
 
 fn storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok().flatten()
@@ -67,7 +67,7 @@ pub fn chat_agent_mode_set(mode: &str) {
 }
 
 /// 用户自定义聊天模型（JSON：对象数组，兼容旧字符串数组）。
-const CUSTOM_CHAT_MODELS_KEY: &str = "anotherclaw_custom_chat_models";
+const CUSTOM_CHAT_MODELS_KEY: &str = "pusa_custom_chat_models";
 
 /// 读取自定义模型；无缓存或解析失败返回空 Vec。
 pub fn custom_chat_models_get() -> Vec<crate::custom_chat_models::CustomChatModelPref> {
@@ -95,7 +95,7 @@ pub fn custom_chat_models_set(items: &[crate::custom_chat_models::CustomChatMode
     }
 }
 
-const LLM_CREDENTIALS_ENABLED_KEY: &str = "anotherclaw_llm_credentials_enabled";
+const LLM_CREDENTIALS_ENABLED_KEY: &str = "pusa_llm_credentials_enabled";
 
 /// 已开启的 LLM 密钥 id；从未保存返回 `None`。
 pub fn llm_credentials_enabled_get() -> Option<Vec<String>> {
@@ -181,7 +181,7 @@ pub fn file_tree_set(raw_json: &str) {
 }
 
 /// UI 主题：`light` / `dark`。
-const UI_THEME_KEY: &str = "anotherclaw_ui_theme";
+const UI_THEME_KEY: &str = "pusa_ui_theme";
 
 /// 读取 UI 主题；未设置返回 `None`。
 pub fn ui_theme_get() -> Option<String> {
@@ -208,7 +208,7 @@ pub fn ui_theme_set(theme: &str) {
 }
 
 /// 字体大小：`small` / `medium` / `large`。
-const FONT_SIZE_KEY: &str = "anotherclaw_font_size";
+const FONT_SIZE_KEY: &str = "pusa_font_size";
 
 /// 读取字体大小；未设置返回 `None`。
 pub fn font_size_get() -> Option<String> {

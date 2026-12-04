@@ -93,6 +93,10 @@ pub struct ChatTurnRequest {
     /// 为 `None` 时 core 不向模型暴露该工具。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_scrollback: Option<String>,
+    /// 服务端策略禁用的工具名（如无沙箱部署时禁用 `exec_bash`）。
+    /// 服务端会以自身策略覆盖客户端传值，客户端无法借此重新开启。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled_tools: Option<Vec<String>>,
     /// 客户端幂等键：同一 `(conversation_id, client_turn_id)` 只允许创建一条 run。
     /// 重试同一轮时带上同一个值，core 会拒绝重复建 run 并回 `TurnRejected{duplicate_turn}`。
     /// 缺省为 `None`（旧客户端不传，按「不做幂等」处理）。

@@ -18,6 +18,40 @@ mod web;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 pub(crate) mod desktop;
 
+/// 本机用户数据目录：Windows `%LOCALAPPDATA%\pusa`、macOS `~/Library/Application Support/pusa`。
+///
+/// 首次调用时把旧版 `AnotherClaw` 目录整体迁移过来（仅迁移一次），避免老用户的
+/// 数据库 / 插件 / 技能不可见。该旧目录名只在这里出现，用于兼容升级。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+pub fn app_data_dir() -> std::path::PathBuf {
+    use std::path::PathBuf;
+    use std::sync::Once;
+
+    static MIGRATE: Once = Once::new();
+    let base = dirs::data_local_dir()
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let dir = base.join("pusa");
+    MIGRATE.call_once(|| {
+        let legacy = base.join("AnotherClaw");
+        if !dir.exists() && legacy.is_dir() {
+            match std::fs::rename(&legacy, &dir) {
+                Ok(()) => eprintln!(
+                    "pusa: 已迁移旧数据目录 {} → {}",
+                    legacy.display(),
+                    dir.display()
+                ),
+                Err(e) => eprintln!(
+                    "pusa: 旧数据目录迁移失败（{} → {}）: {e}",
+                    legacy.display(),
+                    dir.display()
+                ),
+            }
+        }
+    });
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 /// 桌面端 `pusapreview://` 自定义协议：给 HTML 文件夹内置预览加载相对资源。
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 pub fn serve_html_preview(uri: &str) -> Result<(&'static str, Vec<u8>), u16> {

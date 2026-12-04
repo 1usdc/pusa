@@ -1,12 +1,15 @@
 //! claw-rs HTTP API：Web 端通过此进程调用 [`shared::RuntimeContext`]。
 #![forbid(unsafe_code)]
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, Request, State};
 use axum::http::HeaderMap;
 use axum::http::Method;
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::routing::{delete, get, post, put};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{any, delete, get, post, put};
+use tower_http::services::{ServeDir, ServeFile};
 use axum::{Json, Router};
 use protocol::{
     AboutInfoDto, ActiveAgentRunDto, AgentRunDetailDto, ChatTurnRequest, ConversationEventDto,
@@ -21,16 +24,69 @@ use protocol::{
 };
 use serde::Deserialize;
 use shared::{RuntimeContext, ERR_MODEL_REQUIRED};
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tower_http::cors::{Any, CorsLayer};
 use tracing::{info, instrument, warn};
 
-/// claw-rs server 共享上下文。
+/// 共享服务状态：所有请求通过租户目录拿到「自己那一份」RuntimeContext。
 #[derive(Clone)]
 struct AppState {
+    hub: Arc<TenantHub>,
+}
+
+/// 多租户目录：`user_id` → 独立 `RuntimeContext`。
+///
+/// 每租户一个 sqlite 文件（`{root}/{user}/pusa.db`），而不是加租户列：
+/// pusa-core 是闭源 dylib，SQL 里没有租户维度，文件级隔离是唯一可靠做法；
+/// 顺带把「一个人把库弄坏 = 全员不可用」降级成「只影响他自己」。
+struct TenantHub {
+    root: PathBuf,
+    openai: Option<String>,
+    /// 令牌 → 用户。为空表示未启用认证（仅限本机/内网开发）。
+    tokens: HashMap<String, String>,
+    /// 兼容旧部署：显式设置 `DATABASE_PATH` 时所有人共用一个库。
+    legacy_db: Option<PathBuf>,
+    tenants: StdMutex<HashMap<String, RuntimeContext>>,
+    scheduled: StdMutex<HashSet<String>>,
+}
+
+impl TenantHub {
+    /// 取（必要时创建）该用户的运行时。创建后按租户启动一个策略调度器。
+    fn ctx_for(&self, user: &str) -> anyhow::Result<RuntimeContext> {
+        if let Some(c) = self.tenants.lock().unwrap().get(user) {
+            return Ok(c.clone());
+        }
+        let (ctx, key) = match &self.legacy_db {
+            Some(db) => (RuntimeContext::open(db, self.openai.clone())?, "__legacy__".to_string()),
+            None => {
+                let dir = self.root.join(user);
+                std::fs::create_dir_all(&dir)?;
+                info!(user = %user, dir = %dir.display(), "opening tenant runtime");
+                let ctx = RuntimeContext::open(dir.join("pusa.db"), self.openai.clone())?;
+                info!(user = %user, "tenant runtime ready");
+                (ctx, user.to_string())
+            }
+        };
+        if self.scheduled.lock().unwrap().insert(key) {
+            shared::strategy_scheduler::spawn_strategy_scheduler(ctx.clone());
+        }
+        self.tenants
+            .lock()
+            .unwrap()
+            .insert(user.to_string(), ctx.clone());
+        Ok(ctx)
+    }
+}
+
+/// 请求级身份：中间件注入，handler 用 `Extension<UserCtx>` 取。
+#[derive(Clone)]
+struct UserCtx {
+    user: String,
     ctx: RuntimeContext,
 }
 
@@ -73,26 +129,78 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    let db_path = std::env::var("DATABASE_PATH").unwrap_or_else(|_| "./data/server.db".into());
+    // 服务器版默认关掉 exec_bash：没有沙箱时它等于把宿主的任意命令执行交给模型。
+    // 需要时显式设置 `PUSA_DISABLED_TOOLS=`（空）或换成容器隔离方案。
+    if std::env::var("PUSA_DISABLED_TOOLS").is_err() {
+        std::env::set_var("PUSA_DISABLED_TOOLS", "exec_bash");
+        warn!("PUSA_DISABLED_TOOLS 未设置，已默认禁用 exec_bash");
+    }
+
     let openai = std::env::var("OPENAI_API_KEY")
         .ok()
         .filter(|s| !s.trim().is_empty());
-    std::fs::create_dir_all(
-        PathBuf::from(&db_path)
-            .parent()
-            .unwrap_or(std::path::Path::new(".")),
-    )?;
 
-    let ctx = RuntimeContext::open(&db_path, openai.clone())?;
+    // 数据根目录：每个员工一个子目录 + 独立 sqlite。
+    let data_root = PathBuf::from(
+        std::env::var("PUSA_DATA_DIR").unwrap_or_else(|_| "./data".into()),
+    );
+    std::fs::create_dir_all(&data_root)?;
+
+    // 旧部署兼容：显式给 DATABASE_PATH 时所有人共用一个库。
+    let legacy_db = std::env::var("DATABASE_PATH")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from);
+    if let Some(p) = &legacy_db {
+        std::fs::create_dir_all(p.parent().unwrap_or(std::path::Path::new(".")))?;
+        warn!(db = %p.display(), "DATABASE_PATH 已设置：所有用户共用一个库，租户隔离失效");
+    }
+
+    // `PUSA_USERS="alice:tokenA,bob:tokenB"`；留空=不鉴权（仅本机开发）。
+    let tokens: HashMap<String, String> = std::env::var("PUSA_USERS")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|pair| {
+            let (user, tok) = pair.split_once(':')?;
+            let user = sanitize_user(user)?;
+            let tok = tok.trim();
+            if tok.is_empty() {
+                return None;
+            }
+            Some((tok.to_string(), user))
+        })
+        .collect();
+    if tokens.is_empty() {
+        warn!("未配置 PUSA_USERS：认证已关闭，任何人可访问全部租户数据");
+    }
+
+    let state = AppState {
+        hub: Arc::new(TenantHub {
+            root: data_root.clone(),
+            openai: openai.clone(),
+            tokens,
+            legacy_db,
+            tenants: StdMutex::new(HashMap::new()),
+            scheduled: StdMutex::new(HashSet::new()),
+        }),
+    };
+
+    // 预热/自检：在主线程打开一次核心库，避免「首个请求时才加载 dylib」把问题推迟到线上。
+    if let Ok(warm) = std::env::var("PUSA_PREOPEN_USER") {
+        if !warm.trim().is_empty() {
+            info!(user = %warm, "pre-opening tenant runtime on main thread");
+            match state.hub.ctx_for(warm.trim()) {
+                Ok(_) => info!("pre-open ok"),
+                Err(e) => warn!(error = %e, "pre-open failed"),
+            }
+        }
+    }
 
     info!(
-        db_path = %db_path,
+        data_root = %data_root.display(),
         openai_configured = openai.is_some(),
         "claw-rs-api-server starting"
     );
-
-    let state = AppState { ctx };
-    shared::strategy_scheduler::spawn_strategy_scheduler(state.ctx.clone());
 
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -102,6 +210,7 @@ async fn main() -> anyhow::Result<()> {
     let app = Router::new()
         .route("/health", get(health))
         .route("/v1/about", get(about_info))
+        .route("/v1/me", get(me))
         .route("/v1/llm/status", get(llm_status))
         .route("/v1/llm/config", get(llm_config_get).put(llm_config_put))
         .route("/v1/llm/credentials", post(llm_credential_upsert))
@@ -181,8 +290,30 @@ async fn main() -> anyhow::Result<()> {
         )
         .route("/v1/strategy-runs", get(strategy_runs_list))
         .route("/v1/strategies/events", get(strategy_events_sse))
+        // `/v1` 下未命中的路径必须回 JSON 404，不能被下面的 SPA 回退吞成 index.html。
+        .route("/v1/*rest", any(api_not_found))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth_middleware,
+        ))
         .layer(cors)
         .with_state(state);
+
+    // 静态托管：`PUSA_WEB_DIR`（默认 `./web`）放 dx build 产出的 wasm 站点。
+    // 未命中路由一律回 index.html，交给前端路由器处理深链接。
+    let web_dir = PathBuf::from(std::env::var("PUSA_WEB_DIR").unwrap_or_else(|_| "./web".into()));
+    let app = if web_dir.join("index.html").is_file() {
+        info!(web_dir = %web_dir.display(), "serving static web assets");
+        app.fallback_service(
+            ServeDir::new(&web_dir).not_found_service(ServeFile::new(web_dir.join("index.html"))),
+        )
+    } else {
+        warn!(
+            web_dir = %web_dir.display(),
+            "未找到 index.html：只提供 API，不托管前端（可用 PUSA_WEB_DIR 指定）"
+        );
+        app
+    };
 
     let addr: SocketAddr = std::env::var("BIND_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:8787".into())
@@ -195,6 +326,113 @@ async fn main() -> anyhow::Result<()> {
 
 async fn health() -> &'static str {
     "ok"
+}
+
+/// `/v1/*` 未命中：必须是 JSON，避免前端把 HTML 当 SSE 解析后报一堆解析错。
+/// GET `/v1/me`：回显中间件解析出的身份，用来确认令牌落在哪个租户。
+async fn me(Extension(user): Extension<UserCtx>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "user": user.user }))
+}
+
+async fn api_not_found() -> impl IntoResponse {
+    (
+        StatusCode::NOT_FOUND,
+        Json(serde_json::json!({ "error": "not_found" })),
+    )
+}
+
+/// 用户名要拿来当目录名，必须收敛字符集，否则 `../` 就能跳出数据根目录。
+fn sanitize_user(raw: &str) -> Option<String> {
+    let u = raw.trim().to_ascii_lowercase();
+    if u.is_empty() || u.len() > 64 {
+        return None;
+    }
+    if !u
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return None;
+    }
+    Some(u)
+}
+
+/// 从请求里解析身份：`Authorization: Bearer <token>`（Web 端主路径）、
+/// `?token=`（方便发一次性链接），未配置令牌时退回 `X-User-Id`。
+fn resolve_user(hub: &TenantHub, req: &Request) -> Result<String, &'static str> {
+    let header_token = req
+        .headers()
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let query_token = req.uri().query().and_then(|q| {
+        q.split('&')
+            .find_map(|kv| kv.strip_prefix("token="))
+            .map(|v| v.trim())
+            .filter(|s| !s.is_empty())
+    });
+
+    let token = header_token.or(query_token);
+
+    if hub.tokens.is_empty() {
+        // 未开认证：允许显式指定身份（便于内网试用），否则落到 default。
+        let explicit = req
+            .headers()
+            .get("x-user-id")
+            .and_then(|v| v.to_str().ok())
+            .and_then(sanitize_user);
+        return Ok(explicit.unwrap_or_else(|| "default".to_string()));
+    }
+
+    let Some(token) = token else {
+        return Err("missing bearer token");
+    };
+    hub.tokens
+        .get(token)
+        .cloned()
+        .ok_or("invalid token")
+}
+
+/// 薄认证 + 租户解析：验证令牌 → 定位（必要时创建）该用户的 RuntimeContext。
+async fn auth_middleware(
+    State(state): State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    if req.uri().path() == "/health" {
+        return next.run(req).await;
+    }
+
+    let user = match resolve_user(&state.hub, &req) {
+        Ok(u) => u,
+        Err(msg) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({ "error": msg })),
+            )
+                .into_response();
+        }
+    };
+
+    match state.hub.ctx_for(&user) {
+        Ok(ctx) => {
+            req.extensions_mut().insert(UserCtx {
+                user: user.clone(),
+                ctx,
+            });
+            next.run(req).await
+        }
+        Err(e) => {
+            warn!(user = %user, error = %e, "open tenant runtime failed");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": "tenant_init_failed" })),
+            )
+                .into_response()
+        }
+    }
 }
 
 fn read_deploy_version() -> String {
@@ -255,9 +493,9 @@ async fn about_info() -> Json<AboutInfoDto> {
 ///
 /// 用于「配置 API」弹窗提示用户把该 IP 加到交易所 API 密钥的 IP 白名单。
 /// 上游探测失败统一返回 502，前端据此展示降级提示。
-#[instrument(skip(state))]
-async fn system_server_ip(State(state): State<AppState>) -> Result<Json<ServerIpDto>, StatusCode> {
-    match state.ctx.server_public_ip().await {
+#[instrument(skip_all)]
+async fn system_server_ip(State(_state): State<AppState>, Extension(user): Extension<UserCtx>) -> Result<Json<ServerIpDto>, StatusCode> {
+    match user.ctx.server_public_ip().await {
         Ok(ip) => Ok(Json(ServerIpDto { ip })),
         Err(e) => {
             warn!(error = %e, "server_public_ip 查询失败");
@@ -266,10 +504,9 @@ async fn system_server_ip(State(state): State<AppState>) -> Result<Json<ServerIp
     }
 }
 
-#[instrument(skip(state))]
-async fn llm_status(State(state): State<AppState>) -> Result<Json<LlmStatusBody>, StatusCode> {
-    let db_cfg = state
-        .ctx
+#[instrument(skip_all)]
+async fn llm_status(State(_state): State<AppState>, Extension(user): Extension<UserCtx>) -> Result<Json<LlmStatusBody>, StatusCode> {
+    let db_cfg = user.ctx
         .llm_config_get()
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -278,72 +515,62 @@ async fn llm_status(State(state): State<AppState>) -> Result<Json<LlmStatusBody>
     }))
 }
 
-#[instrument(skip(state))]
-async fn llm_config_get(State(state): State<AppState>) -> Result<Json<LlmConfigDto>, StatusCode> {
-    let cfg = state
-        .ctx
+#[instrument(skip_all)]
+async fn llm_config_get(State(_state): State<AppState>, Extension(user): Extension<UserCtx>) -> Result<Json<LlmConfigDto>, StatusCode> {
+    let cfg = user.ctx
         .llm_config_get()
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(cfg))
 }
 
-#[instrument(skip(state))]
+#[instrument(skip_all)]
 async fn llm_config_put(
-    State(state): State<AppState>,
-    Json(body): Json<LlmConfigUpsertBody>,
-) -> Result<Json<LlmConfigDto>, StatusCode> {
-    let cfg = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Json(body): Json<LlmConfigUpsertBody>) -> Result<Json<LlmConfigDto>, StatusCode> {
+    let cfg = user.ctx
         .llm_config_upsert(body)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(cfg))
 }
 
-#[instrument(skip(state))]
+#[instrument(skip_all)]
 async fn llm_credential_upsert(
-    State(state): State<AppState>,
-    Json(body): Json<LlmCredentialUpsertBody>,
-) -> Result<Json<LlmConfigDto>, StatusCode> {
-    let cfg = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Json(body): Json<LlmCredentialUpsertBody>) -> Result<Json<LlmConfigDto>, StatusCode> {
+    let cfg = user.ctx
         .llm_credential_upsert(body)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(cfg))
 }
 
-#[instrument(skip(state))]
+#[instrument(skip_all)]
 async fn llm_credential_delete(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<Json<LlmConfigDto>, StatusCode> {
-    let cfg = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Path(id): Path<String>) -> Result<Json<LlmConfigDto>, StatusCode> {
+    let cfg = user.ctx
         .llm_credential_delete(&id)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(cfg))
 }
 
-#[instrument(skip(state))]
+#[instrument(skip_all)]
 async fn llm_credential_activate(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<Json<LlmConfigDto>, StatusCode> {
-    let cfg = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Path(id): Path<String>) -> Result<Json<LlmConfigDto>, StatusCode> {
+    let cfg = user.ctx
         .llm_credential_activate(&id)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(cfg))
 }
 
-#[instrument(skip(state))]
-async fn persona_get(State(state): State<AppState>) -> Result<Json<PersonaBody>, StatusCode> {
-    let text = state
-        .ctx
+#[instrument(skip_all)]
+async fn persona_get(State(_state): State<AppState>, Extension(user): Extension<UserCtx>) -> Result<Json<PersonaBody>, StatusCode> {
+    let text = user.ctx
         .persona_get()
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -352,26 +579,22 @@ async fn persona_get(State(state): State<AppState>) -> Result<Json<PersonaBody>,
     }))
 }
 
-#[instrument(skip(state))]
+#[instrument(skip_all)]
 async fn persona_put(
-    State(state): State<AppState>,
-    Json(body): Json<PersonaBody>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Json(body): Json<PersonaBody>) -> Result<Json<serde_json::Value>, StatusCode> {
+    user.ctx
         .persona_set(&body.system_prompt)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
-#[instrument(skip(state))]
+#[instrument(skip_all)]
 async fn persona_polish(
-    State(state): State<AppState>,
-    Json(body): Json<PersonaPolishRequest>,
-) -> Result<Json<PersonaPolishResponse>, (StatusCode, Json<serde_json::Value>)> {
-    match state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Json(body): Json<PersonaPolishRequest>) -> Result<Json<PersonaPolishResponse>, (StatusCode, Json<serde_json::Value>)> {
+    match user.ctx
         .persona_polish(&body.system_prompt, &body.model)
         .await
     {
@@ -396,36 +619,33 @@ async fn persona_polish(
     }
 }
 
-#[instrument(skip(state))]
-async fn roles_list(State(state): State<AppState>) -> Result<Json<Vec<RoleDto>>, StatusCode> {
-    let roles = state
-        .ctx
+#[instrument(skip_all)]
+async fn roles_list(State(_state): State<AppState>, Extension(user): Extension<UserCtx>) -> Result<Json<Vec<RoleDto>>, StatusCode> {
+    let roles = user.ctx
         .roles_list()
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(roles))
 }
 
-#[instrument(skip(state, body))]
+#[instrument(skip_all)]
 async fn roles_create(
-    State(state): State<AppState>,
-    Json(body): Json<RoleCreateRequest>,
-) -> Result<Json<RoleDto>, StatusCode> {
-    let role = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Json(body): Json<RoleCreateRequest>) -> Result<Json<RoleDto>, StatusCode> {
+    let role = user.ctx
         .role_create(body)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(role))
 }
 
-#[instrument(skip(state, body))]
+#[instrument(skip_all)]
 async fn roles_update(
-    State(state): State<AppState>,
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
     Path(id): Path<i64>,
     Json(body): Json<RoleUpdateRequest>,
 ) -> Result<Json<RoleDto>, StatusCode> {
-    let role = state.ctx.role_update(id, body).await.map_err(|e| {
+    let role = user.ctx.role_update(id, body).await.map_err(|e| {
         if e.to_string().contains("role not found") {
             StatusCode::NOT_FOUND
         } else {
@@ -435,12 +655,12 @@ async fn roles_update(
     Ok(Json(role))
 }
 
-#[instrument(skip(state))]
+#[instrument(skip_all)]
 async fn roles_activate(
-    State(state): State<AppState>,
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
     Path(id): Path<i64>,
 ) -> Result<Json<RoleDto>, StatusCode> {
-    let role = state.ctx.role_activate(id).await.map_err(|e| {
+    let role = user.ctx.role_activate(id).await.map_err(|e| {
         if e.to_string().contains("role not found") {
             StatusCode::NOT_FOUND
         } else {
@@ -450,12 +670,12 @@ async fn roles_activate(
     Ok(Json(role))
 }
 
-#[instrument(skip(state))]
+#[instrument(skip_all)]
 async fn roles_delete(
-    State(state): State<AppState>,
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    state.ctx.role_delete(id).await.map_err(|e| {
+    user.ctx.role_delete(id).await.map_err(|e| {
         let msg = e.to_string();
         if msg.contains("role not found") {
             StatusCode::NOT_FOUND
@@ -468,78 +688,66 @@ async fn roles_delete(
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
-#[instrument(skip(state))]
+#[instrument(skip_all)]
 async fn chat_conversations_list(
-    State(state): State<AppState>,
-) -> Result<Json<Vec<ConversationSummaryDto>>, StatusCode> {
-    let conversations = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>) -> Result<Json<Vec<ConversationSummaryDto>>, StatusCode> {
+    let conversations = user.ctx
         .conversations_list()
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(conversations))
 }
 
-#[instrument(skip(state))]
+#[instrument(skip_all)]
 async fn chat_conversation_create(
-    State(state): State<AppState>,
-) -> Result<Json<ConversationSummaryDto>, StatusCode> {
-    let conversation = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>) -> Result<Json<ConversationSummaryDto>, StatusCode> {
+    let conversation = user.ctx
         .conversation_create()
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(conversation))
 }
 
-#[instrument(skip(state))]
+#[instrument(skip_all)]
 async fn chat_conversation_messages(
-    State(state): State<AppState>,
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
     Path(id): Path<String>,
-    Query(query): Query<MessagesQuery>,
-) -> Result<Json<Vec<StoredChatMessageDto>>, StatusCode> {
-    let messages = state
-        .ctx
+    Query(query): Query<MessagesQuery>) -> Result<Json<Vec<StoredChatMessageDto>>, StatusCode> {
+    let messages = user.ctx
         .conversation_messages(&id, query.limit.unwrap_or(200).min(500))
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(messages))
 }
 
-#[instrument(skip(state, body))]
+#[instrument(skip_all)]
 async fn chat_conversation_title_update(
-    State(state): State<AppState>,
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
     Path(id): Path<String>,
-    Json(body): Json<ConversationTitleBody>,
-) -> Result<Json<ConversationSummaryDto>, StatusCode> {
-    let conversation = state
-        .ctx
+    Json(body): Json<ConversationTitleBody>) -> Result<Json<ConversationSummaryDto>, StatusCode> {
+    let conversation = user.ctx
         .conversation_title_update(&id, &body.title)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(conversation))
 }
 
-#[instrument(skip(state))]
+#[instrument(skip_all)]
 async fn chat_conversation_delete(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Path(id): Path<String>) -> Result<Json<serde_json::Value>, StatusCode> {
+    user.ctx
         .conversation_delete(&id)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
-#[instrument(skip(state))]
+#[instrument(skip_all)]
 async fn chat_agent_run_detail(
-    State(state): State<AppState>,
-    Path(id): Path<i64>,
-) -> Result<Json<AgentRunDetailDto>, StatusCode> {
-    let detail = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Path(id): Path<i64>) -> Result<Json<AgentRunDetailDto>, StatusCode> {
+    let detail = user.ctx
         .agent_run_detail(id)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
@@ -548,13 +756,11 @@ async fn chat_agent_run_detail(
 }
 
 /// POST `/v1/chat/agent-runs/:id/cancel`：取消指定 run（跨进程也生效）。
-#[instrument(skip(state))]
+#[instrument(skip_all)]
 async fn chat_agent_run_cancel(
-    State(state): State<AppState>,
-    Path(id): Path<i64>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    let cancelled = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Path(id): Path<i64>) -> Result<Json<serde_json::Value>, StatusCode> {
+    let cancelled = user.ctx
         .cancel_agent_run(id)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -562,13 +768,11 @@ async fn chat_agent_run_cancel(
 }
 
 /// POST `/v1/chat/conversations/:id/cancel`：按会话取消（UI 只知道会话 ID 时用）。
-#[instrument(skip(state))]
+#[instrument(skip_all)]
 async fn chat_conversation_cancel(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    let hit = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Path(id): Path<String>) -> Result<Json<serde_json::Value>, StatusCode> {
+    let hit = user.ctx
         .cancel_conversation_run(&id)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -576,13 +780,11 @@ async fn chat_conversation_cancel(
 }
 
 /// GET `/v1/chat/conversations/:id/active-run`：该会话当前是否被 run 占用。
-#[instrument(skip(state))]
+#[instrument(skip_all)]
 async fn chat_conversation_active_run(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<Json<Option<ActiveAgentRunDto>>, StatusCode> {
-    let run = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Path(id): Path<String>) -> Result<Json<Option<ActiveAgentRunDto>>, StatusCode> {
+    let run = user.ctx
         .active_agent_run(&id)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -590,40 +792,34 @@ async fn chat_conversation_active_run(
 }
 
 /// GET `/v1/chat/conversations/:id/events?after_seq=N`：断线续传的事件日志。
-#[instrument(skip(state))]
+#[instrument(skip_all)]
 async fn chat_conversation_events(
-    State(state): State<AppState>,
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
     Path(id): Path<String>,
-    Query(query): Query<ConversationEventsQuery>,
-) -> Result<Json<Vec<ConversationEventDto>>, StatusCode> {
-    let events = state
-        .ctx
+    Query(query): Query<ConversationEventsQuery>) -> Result<Json<Vec<ConversationEventDto>>, StatusCode> {
+    let events = user.ctx
         .conversation_events(&id, query.after_seq(), query.limit())
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(events))
 }
 
-#[instrument(skip(state))]
+#[instrument(skip_all)]
 async fn skills_market(
-    State(state): State<AppState>,
-    Query(query): Query<SkillMarketQuery>,
-) -> Result<Json<SkillMarketResponse>, StatusCode> {
-    let market = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Query(query): Query<SkillMarketQuery>) -> Result<Json<SkillMarketResponse>, StatusCode> {
+    let market = user.ctx
         .skill_market_search(query.q)
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
     Ok(Json(market))
 }
 
-#[instrument(skip(state, body))]
+#[instrument(skip_all)]
 async fn skills_install(
-    State(state): State<AppState>,
-    Json(body): Json<SkillInstallRequest>,
-) -> Result<Json<SkillInstallResponse>, StatusCode> {
-    let installed = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Json(body): Json<SkillInstallRequest>) -> Result<Json<SkillInstallResponse>, StatusCode> {
+    let installed = user.ctx
         .skill_install(body)
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
@@ -631,10 +827,8 @@ async fn skills_install(
 }
 
 async fn skills_equipped_get(
-    State(state): State<AppState>,
-) -> Result<Json<EquippedSkillsDto>, StatusCode> {
-    let dto = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>) -> Result<Json<EquippedSkillsDto>, StatusCode> {
+    let dto = user.ctx
         .equipped_skills_get()
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -642,11 +836,9 @@ async fn skills_equipped_get(
 }
 
 async fn skills_equipped_post(
-    State(state): State<AppState>,
-    Json(body): Json<SkillEquipToggleRequest>,
-) -> Result<Json<EquippedSkillsDto>, StatusCode> {
-    let dto = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Json(body): Json<SkillEquipToggleRequest>) -> Result<Json<EquippedSkillsDto>, StatusCode> {
+    let dto = user.ctx
         .equipped_skills_toggle(body)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -654,10 +846,8 @@ async fn skills_equipped_post(
 }
 
 async fn skills_installed_get(
-    State(state): State<AppState>,
-) -> Result<Json<InstalledSkillsResponse>, StatusCode> {
-    let dto = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>) -> Result<Json<InstalledSkillsResponse>, StatusCode> {
+    let dto = user.ctx
         .installed_skills_list()
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -665,11 +855,9 @@ async fn skills_installed_get(
 }
 
 async fn skills_installed_delete(
-    State(state): State<AppState>,
-    Path(slug): Path<String>,
-) -> Result<StatusCode, (StatusCode, String)> {
-    state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Path(slug): Path<String>) -> Result<StatusCode, (StatusCode, String)> {
+    user.ctx
         .installed_skill_uninstall(&slug)
         .await
         .map_err(|e| {
@@ -684,10 +872,10 @@ async fn skills_installed_delete(
 }
 
 async fn credentials_upsert(
-    State(state): State<AppState>,
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
     Json(body): Json<CredentialUpsertRequest>,
 ) -> Result<Json<CredentialStatusDto>, (StatusCode, String)> {
-    let dto = state.ctx.credential_upsert(body).await.map_err(|e| {
+    let dto = user.ctx.credential_upsert(body).await.map_err(|e| {
         let msg = e.to_string();
         if msg.contains("不支持的交易所") || msg.contains("不能为空") {
             (StatusCode::BAD_REQUEST, msg)
@@ -704,11 +892,9 @@ async fn credentials_upsert(
 }
 
 async fn credentials_get(
-    State(state): State<AppState>,
-    Path(exchange): Path<String>,
-) -> Result<Json<CredentialStatusDto>, (StatusCode, String)> {
-    let dto = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Path(exchange): Path<String>) -> Result<Json<CredentialStatusDto>, (StatusCode, String)> {
+    let dto = user.ctx
         .credential_status_get(&exchange)
         .await
         .map_err(|e| {
@@ -728,10 +914,10 @@ async fn credentials_get(
 }
 
 async fn credentials_delete(
-    State(state): State<AppState>,
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
     Path(exchange): Path<String>,
 ) -> Result<Json<CredentialStatusDto>, (StatusCode, String)> {
-    let dto = state.ctx.credential_delete(&exchange).await.map_err(|e| {
+    let dto = user.ctx.credential_delete(&exchange).await.map_err(|e| {
         let msg = e.to_string();
         if msg.contains("不支持的交易所") {
             (StatusCode::BAD_REQUEST, msg)
@@ -743,10 +929,10 @@ async fn credentials_delete(
 }
 
 async fn assets_get(
-    State(state): State<AppState>,
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
     Path(exchange): Path<String>,
 ) -> Result<Json<LiveAssetsDashboardDto>, (StatusCode, String)> {
-    let dto = state.ctx.live_assets(&exchange).await.map_err(|e| {
+    let dto = user.ctx.live_assets(&exchange).await.map_err(|e| {
         let msg = e.to_string();
         if msg.contains("不支持的交易所")
             || msg.contains("尚未配置凭证")
@@ -765,11 +951,9 @@ async fn assets_get(
 }
 
 async fn asset_trades_get(
-    State(state): State<AppState>,
-    Path(exchange): Path<String>,
-) -> Result<Json<LiveAssetTradeHistoryDto>, (StatusCode, String)> {
-    let dto = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Path(exchange): Path<String>) -> Result<Json<LiveAssetTradeHistoryDto>, (StatusCode, String)> {
+    let dto = user.ctx
         .live_asset_trade_history(&exchange)
         .await
         .map_err(|e| {
@@ -791,11 +975,11 @@ async fn asset_trades_get(
 }
 
 async fn strategies_semantic_parse(
-    State(state): State<AppState>,
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
     Json(body): Json<StrategySemanticParseRequest>,
 ) -> Sse<UnboundedReceiverStream<Result<Event, Infallible>>> {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel::<Result<Event, Infallible>>();
-    let ctx = state.ctx.clone();
+    let ctx = user.ctx.clone();
 
     tokio::spawn(async move {
         let (sse_tx, mut sse_rx) = tokio::sync::mpsc::unbounded_channel::<SseEvent>();
@@ -815,10 +999,8 @@ async fn strategies_semantic_parse(
 }
 
 async fn strategies_list(
-    State(state): State<AppState>,
-) -> Result<Json<Vec<StrategyDto>>, StatusCode> {
-    let list = state
-        .ctx
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>) -> Result<Json<Vec<StrategyDto>>, StatusCode> {
+    let list = user.ctx
         .strategies_list()
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -826,10 +1008,10 @@ async fn strategies_list(
 }
 
 async fn strategies_create(
-    State(state): State<AppState>,
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
     Json(body): Json<StrategyCreateRequest>,
 ) -> Result<Json<StrategyDto>, (StatusCode, Json<serde_json::Value>)> {
-    match state.ctx.strategy_create(body).await {
+    match user.ctx.strategy_create(body).await {
         Ok(created) => Ok(Json(created)),
         Err(e) => {
             let msg = e.to_string();
@@ -844,11 +1026,11 @@ async fn strategies_create(
 }
 
 async fn strategies_update(
-    State(state): State<AppState>,
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
     Path(id): Path<i64>,
     Json(body): Json<StrategyUpdateRequest>,
 ) -> Result<Json<StrategyDto>, StatusCode> {
-    let updated = state.ctx.strategy_update(id, body).await.map_err(|e| {
+    let updated = user.ctx.strategy_update(id, body).await.map_err(|e| {
         if e.to_string().contains("strategy not found") {
             StatusCode::NOT_FOUND
         } else {
@@ -859,10 +1041,10 @@ async fn strategies_update(
 }
 
 async fn strategies_delete(
-    State(state): State<AppState>,
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    state.ctx.strategy_delete(id).await.map_err(|e| {
+    user.ctx.strategy_delete(id).await.map_err(|e| {
         if e.to_string().contains("strategy not found") {
             StatusCode::NOT_FOUND
         } else {
@@ -873,12 +1055,10 @@ async fn strategies_delete(
 }
 
 async fn strategy_runs_list(
-    State(state): State<AppState>,
-    Query(q): Query<StrategyRunsQuery>,
-) -> Result<Json<Vec<StrategyRunDto>>, StatusCode> {
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
+    Query(q): Query<StrategyRunsQuery>) -> Result<Json<Vec<StrategyRunDto>>, StatusCode> {
     let limit = q.limit.unwrap_or(50).clamp(1, 500);
-    let list = state
-        .ctx
+    let list = user.ctx
         .strategy_runs_list(limit)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -890,9 +1070,9 @@ async fn strategy_runs_list(
 /// 工作流：把 `RuntimeContext::subscribe_strategy_events()` 的 broadcast 接收端转成 SSE。
 /// 若接收端落后（broadcast `Lagged`），转发一条 `StrategyEvent::Resync` 让客户端做一次全量拉取。
 async fn strategy_events_sse(
-    State(state): State<AppState>,
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
 ) -> Sse<UnboundedReceiverStream<Result<Event, Infallible>>> {
-    let mut rx = state.ctx.subscribe_strategy_events();
+    let mut rx = user.ctx.subscribe_strategy_events();
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel::<Result<Event, Infallible>>();
     tokio::spawn(async move {
         loop {
@@ -931,7 +1111,7 @@ fn optional_header_string(headers: &HeaderMap, name: &'static str) -> Option<Str
 }
 
 async fn chat_stream(
-    State(state): State<AppState>,
+    State(_state): State<AppState>, Extension(user): Extension<UserCtx>,
     headers: HeaderMap,
     Json(req): Json<ChatTurnRequest>,
 ) -> Sse<UnboundedReceiverStream<Result<Event, Infallible>>> {
@@ -947,7 +1127,7 @@ async fn chat_stream(
         "chat_stream got request"
     );
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel::<Result<Event, Infallible>>();
-    let ctx = state.ctx.clone();
+    let ctx = user.ctx.clone();
 
     tokio::spawn(async move {
         let (sse_tx, mut sse_rx) = tokio::sync::mpsc::unbounded_channel::<SseFrame>();

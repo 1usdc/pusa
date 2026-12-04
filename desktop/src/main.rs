@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use dioxus::prelude::*;
-use ui::{startup_config, App, WindowIconPixels};
+use ui::{app_data_dir, startup_config, App, WindowIconPixels};
 
 // 冷启动骨架与窗口配置（含 `pusapreview://` 协议）在 `ui::desktop::multi_window`，
 // 回撤分叉的第二个窗口要用同一套，故不在本文件里拼。
@@ -15,17 +15,14 @@ fn pusa_icon_png() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/app-icon.png")
 }
 
-/// release / 打包后没有控制台：把 panic 写到 `%LOCALAPPDATA%\AnotherClaw\crash.log`。
+/// release / 打包后没有控制台：把 panic 写到用户数据目录的 `crash.log`
+/// （Windows `%LOCALAPPDATA%\pusa`、macOS `~/Library/Application Support/pusa`）。
 fn install_release_panic_log() {
     if cfg!(debug_assertions) {
         return;
     }
     std::panic::set_hook(Box::new(|info| {
-        let mut dir = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
-        dir.push("AnotherClaw");
-        let _ = std::fs::create_dir_all(&dir);
+        let dir = app_data_dir();
         let _ = std::fs::write(dir.join("crash.log"), format!("{info}\n"));
     }));
 }
@@ -38,7 +35,7 @@ const PUSA_DOCK_ICON_PNG: &[u8] = include_bytes!("../assets/app-icon.png");
 #[allow(deprecated)]
 fn main() {
     // 必须最先执行：Velopack 在安装 / 卸载 / 更新后首启等钩子场景下可能直接退出或重启进程。
-    // 非 Velopack 安装（`dx serve`、旧 DMG）时这里是空操作。
+    // 非 Velopack 安装（`dx serve` / 裸 `cargo run`）时这里是空操作。
     velopack::VelopackApp::build().run();
 
     install_release_panic_log();

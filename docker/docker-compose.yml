@@ -1,14 +1,29 @@
-# 从阿里云 ACR 拉取（ARM 服务器请使用 linux/arm64 镜像）。
-# 本机：先 docker login 个人版 ACR，再 `docker compose up`（Web 映射 8080→80）。
+# 容器化部署（Docker Hub 镜像）。
+#
+# 构建推送：just docker-publish        （产物来自 just build-server）
+# 服务器安装：scripts/server-install.sh（会生成等价的 compose，无需 clone 仓库）
+#
+# 本文件用于：本机验证 compose、或手动在服务器上 `docker compose up -d`。
+# 变量从 docker/.env 注入（justfile 已 set dotenv-path），也可用 shell 环境覆盖。
+name: pusa
+
 services:
   server:
-    image: "${DOCKERHUB_NAMESPACE:-crpi-u07go17v8z1dv8ru.cn-shanghai.personal.cr.aliyuncs.com/1btc}/anotherclaw-server:${IMAGE_TAG:-latest}"
-    platform: linux/arm64
-    container_name: claw-server
+    image: "${PUSA_IMAGE_SERVER:-uba9/pusa-server}:${IMAGE_TAG:-latest}"
+    # 必须与 `PLATFORM=... just docker-publish` 的架构一致，否则容器起不来（exec format error）。
+    platform: "${PUSA_PLATFORM:-linux/arm64}"
+    container_name: pusa-server
     user: root
     environment:
       BIND_ADDR: "0.0.0.0:8787"
-      DATABASE_PATH: "/work/data/server.db"
+      # 每员工一个子目录 + 独立 sqlite（data/<user>/pusa.db）。
+      # 注意：**不要**再设 DATABASE_PATH——一旦设置会退回单库模式，租户隔离失效。
+      PUSA_DATA_DIR: "/work/data"
+      # 令牌表：alice:tokenA,bob:tokenB。留空 = 不鉴权（仅本机调试）。
+      PUSA_USERS: "${PUSA_USERS:-}"
+      # 无沙箱部署默认关掉任意命令执行；需要时改成空串再自行隔离。
+      PUSA_DISABLED_TOOLS: "${PUSA_DISABLED_TOOLS:-exec_bash}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
       RUST_LOG: "${RUST_LOG:-info}"
     volumes:
       - ../data:/work/data
@@ -16,10 +31,6 @@ services:
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     restart: unless-stopped
-    # Dockerfile.server 里已声明 HEALTHCHECK，但 interval=30s 让 web 冷启动至少
-    # 等 30s 才能进入 healthy。这里覆盖成 5s 检查间隔，配合下面 web 的
-    # `depends_on: condition: service_healthy`，可在 server 真正就绪后立刻拉起 web。
-    # 沿用 python3（基础镜像必装）+ urllib，不引入额外的 curl 依赖。
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/health', timeout=3)"]
       interval: 5s
@@ -28,27 +39,25 @@ services:
       start_period: 10s
 
   web:
-    image: "${DOCKERHUB_NAMESPACE:-crpi-u07go17v8z1dv8ru.cn-shanghai.personal.cr.aliyuncs.com/1btc}/anotherclaw-web:${IMAGE_TAG:-latest}"
-    platform: linux/arm64
-    container_name: claw-web
-    # 必须等 server 通过 /health healthcheck 才拉起 web，否则 nginx 启动后短暂时间内
-    # 反代 /v1/* → claw-server:8787 会拒连，SPA 首屏直接 502。
-    # 注意：service_healthy 只在 docker compose `up` / 重启序列里生效，对运行中
-    # server 容器崩溃后 nginx 不会自动 down，需要再额外靠 nginx 自身的 503 fallback
-    # 或前端重试兜底（cloud-be 侧 `_request_upstream_with_retry` 已处理）。
+    image: "${PUSA_IMAGE_WEB:-uba9/pusa-web}:${IMAGE_TAG:-latest}"
+    platform: "${PUSA_PLATFORM:-linux/arm64}"
+    container_name: pusa-web
     depends_on:
       server:
         condition: service_healthy
     ports:
-      - "8080:80"
+      - "${PUSA_PORT:-8080}:80"
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     restart: unless-stopped
 
+  # 自动拉新镜像。默认不启动（需要 ~/.docker/config.json 存在且镜像仓库可读），
+  # 用 `docker compose --profile autoupdate up -d` 或安装脚本 --with-watchtower 开启。
   watchtower:
-    image: "${DOCKERHUB_NAMESPACE:-crpi-u07go17v8z1dv8ru.cn-shanghai.personal.cr.aliyuncs.com/1btc}/watchtower:1.17.0"
-    platform: linux/arm64
-    container_name: watchtower
+    image: containrrr/watchtower:1.7.1
+    platform: "${PUSA_PLATFORM:-linux/arm64}"
+    container_name: pusa-watchtower
+    profiles: ["autoupdate"]
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ${HOME}/.docker/config.json:/config.json:ro
@@ -57,9 +66,6 @@ services:
       WATCHTOWER_CLEANUP: "true"
       WATCHTOWER_POLL_INTERVAL: 300
       WATCHTOWER_LABEL_ENABLE: "true"
-      # 滚动重启：watchtower 检测到新镜像时一个容器一个容器地 recreate，而不是
-      # 同时把 server 和 web 都停。配合上面 web 的 `depends_on service_healthy`，
-      # 升级流程是 server 起来 → healthy → 才切 web，避免"瞬时窗口里两个容器同时
-      # 无法服务"的并发抖动。
+      # 一个容器一个容器地重建；配合 web 的 depends_on healthy，升级时不会出现两个容器同时不可用。
       WATCHTOWER_ROLLING_RESTART: "true"
     restart: unless-stopped

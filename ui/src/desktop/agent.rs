@@ -13,16 +13,13 @@ use std::sync::{Arc, RwLock};
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 struct RuntimeState {
-    ctx: RuntimeContext,
+    ctx: Option<RuntimeContext>,
+    error: Option<String>,
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 fn runtime_root_dir() -> std::path::PathBuf {
-    let root = dirs::data_local_dir()
-        .unwrap_or_else(|| std::env::current_dir().expect("cwd"))
-        .join("AnotherClaw");
-    std::fs::create_dir_all(&root).ok();
-    root
+    crate::app_data_dir()
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
@@ -43,23 +40,28 @@ fn open_runtime_for_wallet(wallet_ns: &str) -> anyhow::Result<RuntimeContext> {
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-static RUNTIME: Lazy<RwLock<Option<RuntimeState>>> = Lazy::new(|| {
-    let wallet_ns = std::env::var("ANOTHERCLAW_WALLET_ADDRESS")
+static RUNTIME: Lazy<RwLock<RuntimeState>> = Lazy::new(|| {
+    let wallet_ns = std::env::var("PUSA_WALLET_ADDRESS")
         .ok()
         .map(|s| s.trim().to_lowercase())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "default".to_string());
     match open_runtime_for_wallet(&wallet_ns) {
-        Ok(ctx) => RwLock::new(Some(RuntimeState { ctx })),
+        Ok(ctx) => RwLock::new(RuntimeState {
+            ctx: Some(ctx),
+            error: None,
+        }),
         Err(e) => {
             let msg = format!("{e:#}");
             eprintln!("pusa runtime: {msg}");
-            if let Some(base) = std::env::var_os("LOCALAPPDATA") {
-                let dir = std::path::PathBuf::from(base).join("AnotherClaw");
-                let _ = std::fs::create_dir_all(&dir);
-                let _ = std::fs::write(dir.join("runtime-error.log"), &msg);
+            let log = crate::app_data_dir().join("runtime-error.log");
+            if let Err(we) = std::fs::write(&log, &msg) {
+                eprintln!("pusa runtime: 写入 {log:?} 失败: {we}");
             }
-            RwLock::new(None)
+            RwLock::new(RuntimeState {
+                ctx: None,
+                error: Some(msg),
+            })
         }
     }
 });
@@ -84,11 +86,18 @@ pub fn runtime_ctx() -> anyhow::Result<RuntimeContext> {
     let guard = RUNTIME
         .read()
         .map_err(|e| anyhow::anyhow!("runtime lock: {e}"))?;
-    guard.as_ref().map(|s| s.ctx.clone()).ok_or_else(|| {
-        anyhow::anyhow!(
-            "未能加载 pusa-core。请确认 pusa_core.dll 与 Pusa.exe 在同一目录。详见 %LOCALAPPDATA%\\AnotherClaw\\runtime-error.log"
-        )
-    })
+    if let Some(ctx) = guard.ctx.as_ref() {
+        return Ok(ctx.clone());
+    }
+    let detail = guard
+        .error
+        .clone()
+        .unwrap_or_else(|| "未知错误".to_string());
+    let log = crate::app_data_dir().join("runtime-error.log");
+    Err(anyhow::anyhow!(
+        "未能加载 pusa-core：{detail}。详见 {}",
+        log.display()
+    ))
 }
 
 /// 桌面端中止当前流式对话（对应 Web 的 `AbortController`）。

@@ -8,7 +8,7 @@ use dioxus::prelude::*;
 const TRIPLE_CLICK_WINDOW_MS: f64 = 700.0;
 
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
-const STORAGE_KEY: &str = "anotherclaw_developer_mode";
+const STORAGE_KEY: &str = "pusa_developer_mode";
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 fn developer_mode_path() -> std::path::PathBuf {

@@ -53,6 +53,8 @@ web-sys = { version = "0.3", features = [
     "Response",
     "Window",
     "Storage",
+    "Location",
+    "History",
 ] }
 js-sys = "0.3"
 

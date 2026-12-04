@@ -1,7 +1,7 @@
 //! 桌面端工作区文件系统：列表、读写、新建、打开项目。
 //!
 //! 根目录与 Agent 工具一致，见 [`shared::tools::file::project_root`]：
-//! 1. 环境变量 `ANOTHERCLAW_TOOLS_ROOT`（若为有效目录）
+//! 1. 环境变量 `PUSA_TOOLS_ROOT`（若为有效目录）
 //! 2. 否则最近打开过的项目目录（持久化）
 //! 3. 否则当前工作目录；若其下有 `skills/`，优先视为项目根
 
@@ -54,11 +54,7 @@ struct RecentProjectsStore {
 }
 
 pub(crate) fn app_data_dir() -> PathBuf {
-    let root = dirs::data_local_dir()
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
-        .join("AnotherClaw");
-    let _ = fs::create_dir_all(&root);
-    root
+    crate::app_data_dir()
 }
 
 fn recent_projects_path() -> PathBuf {
@@ -348,16 +344,16 @@ pub fn record_recent_project_dir(path: &Path) {
     save_recent_store(&store);
 }
 
-/// 若未设置有效的 `ANOTHERCLAW_TOOLS_ROOT`，用最近打开目录恢复。
+/// 若未设置有效的 `PUSA_TOOLS_ROOT`，用最近打开目录恢复。
 fn restore_tools_root_if_needed() {
-    if let Ok(root) = std::env::var("ANOTHERCLAW_TOOLS_ROOT") {
+    if let Ok(root) = std::env::var("PUSA_TOOLS_ROOT") {
         if Path::new(&root).is_dir() {
             return;
         }
     }
     if let Some(dir) = recent_project_dirs().into_iter().next() {
         // 桌面单进程；与 Agent 工具共用同一环境变量。
-        std::env::set_var("ANOTHERCLAW_TOOLS_ROOT", dir);
+        std::env::set_var("PUSA_TOOLS_ROOT", dir);
     }
 }
 
@@ -374,7 +370,7 @@ pub fn set_workspace_root(path: &Path) -> Result<PathBuf, String> {
     let abs = path
         .canonicalize()
         .map_err(|e| format!("无法解析目录：{e}"))?;
-    std::env::set_var("ANOTHERCLAW_TOOLS_ROOT", &abs);
+    std::env::set_var("PUSA_TOOLS_ROOT", &abs);
     record_recent_project_dir(&abs);
     // 后台重建/增量语义索引（需已配置 API Key）。
     if let Ok(ctx) = crate::desktop::agent::runtime_ctx() {
@@ -1004,8 +1000,8 @@ pub fn extension_root() -> PathBuf {
 
 /// 用户插件目录：插件市场安装 / 更新 / 卸载的唯一可写目标。
 ///
-/// macOS `~/Library/Application Support/AnotherClaw/extensions`，
-/// Windows `%LOCALAPPDATA%\AnotherClaw\extensions`。
+/// macOS `~/Library/Application Support/pusa/extensions`，
+/// Windows `%LOCALAPPDATA%\pusa\extensions`。
 /// 与 App 本体分离，升级 / 覆盖安装不会丢插件。
 pub fn user_extensions_dir() -> PathBuf {
     let root = app_data_dir().join("extensions");

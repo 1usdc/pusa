@@ -1,7 +1,7 @@
 //! Velopack 自动更新：检查 → 下载（含增量 delta）→ 重启应用。
 //!
-//! 仅当应用是通过 Velopack 产物（macOS `.pkg` / 便携 zip、Windows `Setup.exe`）安装时可用；
-//! `dx serve` / 裸 `cargo run` / 旧 DMG 安装的实例，[`manager`] 返回 `None`，
+//! 仅当应用是通过 Velopack 产物（macOS `.dmg`、Windows `Setup.exe`）安装时可用；
+//! `dx serve` / 裸 `cargo run` 等未通过 Velopack 安装的实例，[`manager`] 返回 `None`，
 //! 调用方（状态栏）回退到 GitHub Release API「打开发布页」。
 //!
 //! 所有函数均为阻塞调用，需在 `spawn_blocking` 或独立线程里执行。

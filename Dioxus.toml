@@ -15,7 +15,7 @@ resources = ["bundle-resources/pusa_core.dll"]
 # 注意：extensions/ 与 skills/ 是**开发期专用目录**，只在源码树里生效，严禁加进这里。
 # - 插件：dev 走项目根 extensions/（读源码），正式包只扫用户数据目录 extensions/；
 #        打包后用 scripts/check-bundle-clean.sh 兜底校验产物里不含这两个目录。
-# - 技能：dev 下载/读取项目根 skills/，正式包落用户数据目录 AnotherClaw/skills
+# - 技能：dev 下载/读取项目根 skills/，正式包落用户数据目录 pusa/skills
 #        （见 pusa-core/src/core/skills.rs 的 download_root）。
 # bundle icon 三件套（路径相对 default_platform = "desktop" 的 crate root，即 desktop/）：
 #   - macOS .app Dock / Finder 用 .icns
@@ -33,7 +33,7 @@ icon = [
 [bundle.macos]
 # dx bundle 默认用 binary 名 Desktop；显式指定 .app 显示名与 DMG 卷名。
 bundle_name = "Pusa"
-# Developer ID + 公证见 scripts/macos-sign-notarize.sh
+# Developer ID + 公证由 vpk 完成，见 scripts/velopack-pack-mac.sh / velopack-dmg-mac.sh
 # Windows 默认不签名；可选 SIGN=1 + scripts/windows-sign.ps1（Azure Artifact Signing，凭证 .env.signing）
 hardened_runtime = true
 entitlements = "entitlements.plist"

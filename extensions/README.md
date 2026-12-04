@@ -6,8 +6,8 @@
 > `scripts/check-bundle-clean.sh` 会在 macOS / Windows 打包后兜底校验产物里不含这两个目录。
 >
 > 目录分工：本仓库的 `extensions/` 在 dev 构建里作为**内置官方插件目录**（只读）；
-> 插件市场下载 / 安装的插件写入**用户插件目录**（macOS `~/Library/Application Support/AnotherClaw/extensions`，
-> Windows `%LOCALAPPDATA%\AnotherClaw\extensions`），不随 App 升级丢失。「我的扩展」同时扫描两处。
+> 插件市场下载 / 安装的插件写入**用户插件目录**（macOS `~/Library/Application Support/pusa/extensions`，
+> Windows `%LOCALAPPDATA%\pusa\extensions`），不随 App 升级丢失。「我的扩展」同时扫描两处。
 
 与 `skills/`（Agent 技能 Markdown 包）不同：本目录用于编辑器/产品侧扩展能力。市场默认数据源为 [Open VSX](https://open-vsx.org/) 开放 API，优先推荐语法高亮 / Programming Languages 类扩展。
 
@@ -24,7 +24,7 @@
 
 | 目录 | 说明 |
 |------|------|
-| 用户插件目录 | 插件市场安装 / 更新 / 卸载的目标；打包后唯一可写。macOS `~/Library/Application Support/AnotherClaw/extensions`，Windows `%LOCALAPPDATA%\AnotherClaw\extensions` |
+| 用户插件目录 | 插件市场安装 / 更新 / 卸载的目标；打包后唯一可写。macOS `~/Library/Application Support/pusa/extensions`，Windows `%LOCALAPPDATA%\pusa\extensions` |
 | 内置插件目录（只读） | dev 构建 = 项目根 `extensions/`；正式包 = App 资源目录（macOS `Contents/Resources/extensions`，Windows exe 同级或 `resources/extensions`）；可用 `PUSA_BUNDLED_EXTENSIONS` 覆盖 |
 
 判定规则：目录里有 `package.json`（VS Code 扩展）、`.pusa-plugin.json`（Open VSX 安装元数据）、

@@ -1,4 +1,4 @@
-//! 主界面骨架，视觉与结构对齐 `UI-html/AnotherClaw/index.html` 中的 AI 控制台布局。
+//! 主界面骨架，视觉与结构对齐 `UI-html/pusa/index.html` 中的 AI 控制台布局。
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -4940,6 +4940,8 @@ pub fn Console(
                 // 幂等键：同一次用户提交重放时复用同一个 id，服务端据此复用已有 run
                 // 而不是并行起第二轮。UI 目前不自动重试，留空即可。
                 client_turn_id: None,
+                // 工具禁用由服务端策略（PUSA_DISABLED_TOOLS）决定；客户端不主动加码。
+                disabled_tools: None,
             };
 
             // 任务运行期间占住工作区：其他窗口此时点回撤会被挡住，免得边写边覆盖。

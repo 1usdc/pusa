@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# macOS 发版：本机打包（可选）→ 打 tag → 上传 GitHub Release。
+# macOS 发版：本机打包（可选）→ 打 tag → 通过 vpk upload github 上传 GitHub Release。
 # 版本默认取自 desktop/Cargo.toml → desktop-vX.Y.Z（可用 TAG= 覆盖）。
-# 有 desktop/dist/velopack/ 产物时走 `vpk upload github`（应用内增量更新依赖其上传的 releases.<channel>.json），
-# 否则退回上传 *.dmg。
+# 必须有 desktop/dist/velopack/ 产物（应用内增量更新依赖其上传的 releases.<channel>.json）。
 #
 # 用法：
 #   just release-mac
@@ -19,7 +18,6 @@ source "${ROOT}/scripts/velopack-common.sh"
 
 TAG="$(desktop_release_tag "${ROOT}")"
 BUILD="${BUILD:-0}"
-RELEASE_DIR="${RELEASE_DIR:-${ROOT}/desktop/dist}"
 verbose="${VERBOSE:-0}"
 say() { [[ "${verbose}" == "1" ]] && echo "$@" || true; }
 git_q() { if [[ "${verbose}" == "1" ]]; then git "$@"; else git "$@" --quiet; fi; }
@@ -49,37 +47,16 @@ if [[ "${BUILD}" == "1" ]]; then
 	fi
 	say "== 0) 本机打包 =="
 	bash "${ROOT}/scripts/desktop-mac.sh"
-	RELEASE_DIR="${ROOT}/desktop/dist"
 fi
 
-# 优先 Velopack 产物（desktop/dist/velopack/releases.<channel>.json 存在即认为是 Velopack 构建）
 VPK_OUT="$(vpk_out_dir "${ROOT}")"
 VPK_CHANNEL="$(vpk_channel)"
-MODE="dmg"
-if [[ -f "${VPK_OUT}/releases.${VPK_CHANNEL}.json" ]]; then
-	MODE="velopack"
-	require_vpk
-	echo "→ Velopack 模式：${VPK_OUT}（channel ${VPK_CHANNEL}）"
+if [[ ! -f "${VPK_OUT}/releases.${VPK_CHANNEL}.json" ]]; then
+	echo "❌ 未找到 Velopack 产物 ${VPK_OUT}/releases.${VPK_CHANNEL}.json，请先 just desktop-mac" >&2
+	exit 1
 fi
-
-STAGE="${ROOT}/.release-upload"
-rm -rf "${STAGE}"
-mkdir -p "${STAGE}"
-
-if [[ "${MODE}" == "dmg" ]]; then
-	shopt -s nullglob
-	found=0
-	for f in "${RELEASE_DIR}"/*.dmg; do
-		cp -v "${f}" "${STAGE}/"
-		found=1
-	done
-	shopt -u nullglob
-
-	if [[ "${found}" -eq 0 ]]; then
-		echo "❌ ${RELEASE_DIR} 里没有 Velopack 产物也没有 *.dmg，请先 just desktop-mac" >&2
-		exit 1
-	fi
-fi
+require_vpk
+echo "→ Velopack 模式：${VPK_OUT}（channel ${VPK_CHANNEL}）"
 
 say "== 1) git push =="
 git_q push
@@ -110,38 +87,16 @@ else
 fi
 
 say "== 3) 上传 GitHub Release =="
-if [[ "${MODE}" == "velopack" ]]; then
-	# vpk 会上传 full+delta .nupkg / releases.<channel>.json（mac 始终 --noInst，无 .pkg）；
-	# --merge 让 Windows 产物之后能挂到同一个 Release。
-	vpk_upload_github "${VPK_OUT}" "${VPK_CHANNEL}" "${TAG}" "${SHA}" "${TAG#desktop-v}"
-	# DMG 由 velopack-dmg-mac.sh 生成，不在 vpk 的资产清单里，单独用 gh 挂到同一个 Release
-	shopt -s nullglob
-	dmgs=( "${VPK_OUT}"/*.dmg )
-	shopt -u nullglob
-	if [[ ${#dmgs[@]} -gt 0 ]]; then
-		gh release upload "${TAG}" "${dmgs[@]}" --clobber
-	fi
-	echo "✓ macOS Velopack Release ${TAG} 已上传（channel ${VPK_CHANNEL}）"
-	ls -lh "${VPK_OUT}"
-	bash "${ROOT}/scripts/update-desktop-release-notes.sh"
-	exit 0
+# vpk 会上传 full+delta .nupkg / releases.<channel>.json（mac 始终 --noInst，无 .pkg）；
+# --merge 让 Windows 产物之后能挂到同一个 Release。
+vpk_upload_github "${VPK_OUT}" "${VPK_CHANNEL}" "${TAG}" "${SHA}" "${TAG#desktop-v}"
+# DMG 由 velopack-dmg-mac.sh 生成，不在 vpk 的资产清单里，单独用 gh 挂到同一个 Release
+shopt -s nullglob
+dmgs=( "${VPK_OUT}"/*.dmg )
+shopt -u nullglob
+if [[ ${#dmgs[@]} -gt 0 ]]; then
+	gh release upload "${TAG}" "${dmgs[@]}" --clobber
 fi
-
-if gh release view "${TAG}" >/dev/null 2>&1; then
-	gh release view "${TAG}" --json assets -q '.assets[].name' \
-		| while IFS= read -r name; do
-			[[ -n "${name}" && "${name}" == *.dmg ]] || continue
-			say "delete asset: ${name}"
-			gh release delete-asset "${TAG}" "${name}" --yes || true
-		done
-	gh release upload "${TAG}" "${STAGE}"/* --clobber
-else
-	gh release create "${TAG}" \
-		--target "${SHA}" \
-		--generate-notes \
-		"${STAGE}"/*
-fi
-
-echo "✓ macOS Release ${TAG} 已上传"
-ls -lh "${STAGE}"
+echo "✓ macOS Velopack Release ${TAG} 已上传（channel ${VPK_CHANNEL}）"
+ls -lh "${VPK_OUT}"
 bash "${ROOT}/scripts/update-desktop-release-notes.sh"

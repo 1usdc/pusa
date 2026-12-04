@@ -10,8 +10,8 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 # 拦截 deb.debian.org 导致 apt-get update 502。
 # node:24-bookworm-slim 用 DEB822 新格式（/etc/apt/sources.list.d/debian.sources），
 # 同时兜底处理老格式 /etc/apt/sources.list，便于未来基础镜像变化。
-RUN --mount=type=cache,id=anotherclaw-apt-cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,id=anotherclaw-apt-lists,target=/var/lib/apt/lists,sharing=locked \
+RUN --mount=type=cache,id=pusa-apt-cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=pusa-apt-lists,target=/var/lib/apt/lists,sharing=locked \
     set -eux; \
     if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
     sed -i 's|http://deb.debian.org|http://mirrors.aliyun.com|g; s|http://security.debian.org|http://mirrors.aliyun.com|g' /etc/apt/sources.list.d/debian.sources; \
@@ -29,12 +29,18 @@ RUN --mount=type=cache,id=anotherclaw-apt-cache,target=/var/cache/apt,sharing=lo
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /work
-COPY target/release/server /work/server
+# 构建上下文是仓库根目录：产物来自 `just build-server`（→ dist/server/）。
+# 注意 dist/server/ 必须由 Linux 目标架构编译产出，mac 产物进镜像会在容器里 exec format error。
+COPY dist/server/server /work/server
+# 核心是 cdylib，shared/src/ffi.rs 按 current_exe() 所在目录查找 → 必须与 server 同级。
+COPY dist/server/libpusa_core.so /work/libpusa_core.so
 COPY skills /work/skills
 RUN mkdir -p /work/data && chmod +x /work/server
 
 ENV BIND_ADDR=0.0.0.0:8787
-ENV DATABASE_PATH=/work/data/server.db
+# 每租户一个 sqlite（/work/data/<user>/pusa.db）。不要再设 DATABASE_PATH：
+# 那是单库兼容开关，一旦存在会绕过租户隔离。
+ENV PUSA_DATA_DIR=/work/data
 EXPOSE 8787
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \

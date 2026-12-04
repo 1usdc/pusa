@@ -8,7 +8,7 @@ cd "${ROOT}"
 
 web_port="${WEB_PORT:-8080}"
 dx_port="${DX_PORT:-8081}"
-proxy_container="${WEB_PROXY_CONTAINER:-anotherclaw-web-dev-proxy}"
+proxy_container="${WEB_PROXY_CONTAINER:-pusa-web-dev-proxy}"
 host_gateway_ipv4="${HOST_DOCKER_INTERNAL_IPV4:-192.168.65.254}"
 server_base="${CLAW_SERVER_URL:-http://host.docker.internal:8787}"
 server_base="${server_base%/}"
@@ -17,8 +17,8 @@ server_authority="${server_base#http://}"
 server_authority="${server_authority#https://}"
 server_authority="${server_authority%%/*}"
 dx_proxy_base="http://${host_gateway_ipv4}:${dx_port}"
-nginx_conf="${TMPDIR:-/tmp}/anotherclaw-nginx-dev-${web_port}.conf"
-dx_log="${TMPDIR:-/tmp}/anotherclaw-dx-web-${dx_port}.log"
+nginx_conf="${TMPDIR:-/tmp}/pusa-nginx-dev-${web_port}.conf"
+dx_log="${TMPDIR:-/tmp}/pusa-dx-web-${dx_port}.log"
 
 cleanup() {
 	docker rm -f "${proxy_container}" >/dev/null 2>&1 || true

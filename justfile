@@ -1,11 +1,14 @@
 # 重点流程
-# just push # 推送代码到 Git，同时推送两个仓库
 # just desktop-mac # 打包 macOS 桌面应用，重试：BUMP=0 just desktop-mac
+# just push # 推送代码到 Git，同时推送两个仓库
 # just release-mac # 发布 macOS 版本（发布前需要推送到仓库）
 # just desktop-windows # 打包 Windows 桌面应用
-# just release-windows # 发布 Windows 版本
+# just release-windows-merge # 合并发布 Windows 版本
 # just release-notes # 更新 Release 说明里的下载按钮（可以不用调用）
 # just version # 查看当前版本号和仓库打包版本号
+# just build-server # 构建docker镜像(amd64) 或 PLATFORM=linux/amd64 just build-server
+# just docker-publish # 发布docker镜像 或 PLATFORM=linux/arm64 just docker-publish
+# 服务器安装脚本 curl -fsSL https://raw.githubusercontent.com/uba9/pusa/main/scripts/server-install.sh | sudo bash
 
 # 从 docker/.env 注入环境（compose / just server 共用）
 
@@ -54,6 +57,27 @@ pusa-core:
 pusa-core:
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\pusa-core-pack.ps1
 
+# 打包 Linux 产物（本机 Linux 直编；macOS 自动走 Docker）→ vendor/pusa-core/<triple>/libpusa_core.so
+[unix]
+pusa-core-linux target="x86_64-unknown-linux-gnu":
+    bash scripts/pusa-core-pack-linux.sh {{target}}
+
+# 服务器发版：先打 Linux 核心，再构建 web 前端 + server，产物在 dist/server/
+[unix]
+build-server:
+    bash scripts/build-server.sh
+
+# 本地构建服务器镜像（不推送，用于验证 Dockerfile）
+[unix]
+docker-build:
+    PUSH=0 bash scripts/docker-publish.sh
+
+# 构建并推送镜像到 Docker Hub：TAG= / PLATFORM= / DOCKERHUB_NAMESPACE= 可覆盖
+# 先 docker login，再 just docker-publish
+[unix]
+docker-publish:
+    bash scripts/docker-publish.sh
+
 # 无 vendor 产物，或源码比产物新 → 自动 just pusa-core
 [unix]
 ensure-pusa-core:
@@ -74,7 +98,7 @@ desktop: ensure-pusa-core
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\desktop.ps1
 
 # 本机 macOS 打包（patch 版号 +1 后 dx bundle → vpk 签名+公证+增量包 → desktop/dist/velopack/）
-# BUMP=0 不改版号；NOTARIZE=0 跳过公证；VELOPACK=0 回退旧 DMG 流程（无应用内更新）
+# BUMP=0 不改版号；NOTARIZE=0 跳过公证
 [unix]
 desktop-mac: ensure-pusa-core
     bash scripts/desktop-mac.sh

@@ -170,7 +170,7 @@ pub async fn probe_v1_models_endpoint(_base: &str, _api_key: &str) -> bool {
 
 /// Web WASM 下 API 根地址。
 ///
-/// 优先级：`localStorage.anotherclaw_api_base_url` →（启用 `same-origin-api` 时）**空字符串**（请求走同源 `/v1/*`，由 Nginx 反代）→
+/// 优先级：`localStorage.pusa_api_base_url` →（启用 `same-origin-api` 时）**空字符串**（请求走同源 `/v1/*`，由 Nginx 反代）→
 /// 编译期 `CLAW_SERVER_URL`（非空）→ 若页面 host 非 localhost/127.0.0.1 则 `{protocol}//{host}:8787` →
 /// 默认 `http://127.0.0.1:8787`。
 #[cfg(target_arch = "wasm32")]
@@ -203,7 +203,7 @@ pub fn api_base_url() -> String {
 
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 fn browser_api_base_from_local_storage() -> Option<String> {
-    const LS_KEY: &str = "anotherclaw_api_base_url";
+    const LS_KEY: &str = "pusa_api_base_url";
     let w = web_sys::window()?;
     let storage = w.local_storage().ok()??;
     let url = storage.get_item(LS_KEY).ok()??;

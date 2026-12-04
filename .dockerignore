@@ -4,3 +4,5 @@ data
 **/node_modules
 target/debug
 **/target/debug
+# 注意：不能忽略 dist/——docker/Dockerfile.* 需要 COPY dist/server/ 下的构建产物。
+desktop/dist

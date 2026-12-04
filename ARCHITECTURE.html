@@ -476,7 +476,7 @@ ui: [
     {t:"const",n:"STYLES_CSS / FAVICON / 字体资源",d:"asset! 静态资源挂载与 @font-face 注入"},
   ]},
   {n:"ui/src/shell/",k:"dir",d:"跨端共用控制台骨架：三栏布局、文件树/编辑器、搜索、设置、状态栏、主题与样式。",c:[
-    {n:"shell/console.rs",k:"file",l:10221,d:"全库最大文件：主界面骨架与交互总线——侧栏/中间栏/终端/聊天栏/消息发送/模态，视觉对齐 AnotherClaw 设计稿。",s:[
+    {n:"shell/console.rs",k:"file",l:10221,d:"全库最大文件：主界面骨架与交互总线——侧栏/中间栏/终端/聊天栏/消息发送/模态，视觉对齐 pusa 设计稿。",s:[
       {t:"comp",n:"Console",d:"主界面骨架与交互总线"},
       {t:"comp",n:"WebShellTitlebar / OpenAiSetupModal",d:"Web 标题条与未配置密钥弹窗（native 为空实现）"},
       {t:"comp",n:"ChatComposerCe / ChatUserMessageEdit",d:"contenteditable 输入区与用户消息编辑包装"},
@@ -560,7 +560,7 @@ ui: [
 
   {n:"ui/src/desktop/",k:"dir",d:"仅 native：本机 runtime、文件系统、终端 PTY、插件守护、快照分叉、窗口、Velopack 更新。整模块 cfg(feature=native, not(wasm32))。",c:[
     {n:"desktop/agent.rs",k:"file",l:179,d:"进程内 RuntimeContext 与流式对话，不经 HTTP。",s:[
-      {t:"fn",n:"runtime_ctx()",d:"惰性全局 RuntimeContext（SQLite 在用户数据目录 AnotherClaw/wallets/<ns>/app.db）"},
+      {t:"fn",n:"runtime_ctx()",d:"惰性全局 RuntimeContext（SQLite 在用户数据目录 pusa/wallets/<ns>/app.db）"},
       {t:"fn",n:"desktop_chat_stream()",d:"tokio::spawn + mpsc 转发 SseFrame"},
       {t:"struct",n:"ChatAbort",d:"先 cancel_conversation_run，2 秒超时再硬 abort"},
     ]},
@@ -633,7 +633,7 @@ entries: [
   ]},
   {n:"desktop/src/main.rs",k:"file",l:115,d:"桌面入口：Velopack 首行初始化 → panic 日志 → 图标解码 → 配置窗口 → launch，macOS 设置 Dock 图标。",s:[
     {t:"fn",n:"main()",d:"首行 VelopackApp::build().run()；LaunchBuilder 配 startup_config + 窗口回调 launch(App)"},
-    {t:"fn",n:"install_release_panic_log()",d:"release 无控制台时把 panic 写 %LOCALAPPDATA%/AnotherClaw/crash.log"},
+    {t:"fn",n:"install_release_panic_log()",d:"release 无控制台时把 panic 写 %LOCALAPPDATA%/pusa/crash.log"},
     {t:"fn",n:"load_window_icon_pixels()",d:"解码 app-icon.png 为 RGBA 供 tao 复用"},
     {t:"fn",n:"set_macos_dock_icon()",d:"objc2 AppKit 设置 NSApplication 图标与 Dock tile"},
   ]},
@@ -658,7 +658,7 @@ content: [
     {n:"extensions/temu-product-selector/",k:"content",d:"跨境选品助手：selector.py 按销量/评论/评分筛选 Temu 商品；常驻服务端口 18260（/health、/select）。"},
     {n:"extensions/factory-erp-ai/",k:"content",d:"工厂 ERP · PCB 拼版：基于 SQL Server 订单明细自动算拼版模数/利用率/需板数；常驻服务端口 18270（/api/panelize、/api/nl）。"},
   ]},
-  {n:"skills/",k:"content",d:"Agent 技能包目录（SKILL.md）。dev 期下载/读取项目根 skills/，正式包落用户数据目录 AnotherClaw/skills；当前仓库为空。"},
+  {n:"skills/",k:"content",d:"Agent 技能包目录（SKILL.md）。dev 期下载/读取项目根 skills/，正式包落用户数据目录 pusa/skills；当前仓库为空。"},
   {n:"protocol / shared / ui / web / desktop / server",k:"config",d:"六个 Cargo workspace 成员（根 Cargo.toml members）；pusa-core 独立 workspace 不入 members。"},
   {n:"vendor/pusa-core/",k:"content",d:"预编译闭源核心 cdylib：按 target triple 分目录（aarch64-apple-darwin/libpusa_core.dylib、x86_64-pc-windows-msvc/pusa_core.dll），随开源仓发布。"},
   {n:"dist / data / patches / site / docs",k:"content",d:"dist：历史构建产物与核心 tar.gz；data：server.db 等运行数据；patches：vendored dioxus/blitz crate；site：GitHub Pages 官网；docs：商业计划书与移植提示词。"},
@@ -676,7 +676,7 @@ scripts: [
   ]},
   {n:"桌面打包 / Velopack / 签名",k:"dir",d:"desktop-mac.sh / desktop-windows.ps1 默认走 Velopack 出 full+delta nupkg 与 releases.<channel>.json；签名公证由 vpk 或 Azure Trusted Signing 完成。",c:[
     {n:"scripts/velopack-common.sh · vepack-pack-mac.sh · -windows.ps1",k:"file",d:"Velopack 通道配置、full/delta 包与发布元数据。"},
-    {n:"scripts/macos-sign-notarize.sh · windows-sign.ps1",k:"file",d:"Developer ID + notarytool；Azure Trusted Signing（凭证 .env.signing）。"},
+    {n:"scripts/velopack-dmg-mac.sh · windows-sign.ps1",k:"file",d:"DMG 封装 + Apple 公证；Azure Trusted Signing（凭证 .env.signing）。"},
     {n:"scripts/check-bundle-clean.sh/.ps1",k:"file",d:"阻断 extensions/skills 被打进正式包。"},
   ]},
   {n:"发布 / 数据库",k:"dir",d:"release-mac.sh / release-windows.ps1 打 tag + vpk upload github；update-desktop-release-notes 生成双平台下载按钮；db-clear.sh 清空 data/。",c:[
@@ -698,8 +698,8 @@ flow: [
     {n:"Multitask",k:"content",d:"子任务在 .pusa/worktrees/<slug> git worktree 独立运行，复用父取消信号，结果截断 12000 字回灌。"},
   ]},
   {n:"③ 策略自动化",k:"dir",d:"main → spawn_strategy_scheduler → FFI → 核心每 60s 扫到期策略 → 抢锁 → mark_started + create_run → 以 ChatTurnRequest 调 run_chat_turn → complete + mark_finished；变更经 event pump → broadcast → /v1/strategies/events SSE 推 UI（替代轮询）。"},
-  {n:"④ 技能 / 插件 / 智能 UI",k:"dir",d:"技能市场三源聚合安装到 AnotherClaw/skills，装备后 SKILL.md 注入 Agent system prompt；插件来自 Open VSX / manifest.json 声明 can_daemon 的常驻服务经 pusaplugin:// 反代；plugin_smart_ui_generate 依据项目摘要生成可执行动作面板 JSON。"},
-  {n:"⑤ 数据与持久化",k:"dir",d:"核心 11 张 SQLite 表存于 data/server.db（Web）或用户数据目录 AnotherClaw/wallets/<ns>/app.db（桌面）；代码索引用独立 SQLite（workspace hash 定位）；交易所凭证 AES-GCM 加密存 app_settings。"},
+  {n:"④ 技能 / 插件 / 智能 UI",k:"dir",d:"技能市场三源聚合安装到 pusa/skills，装备后 SKILL.md 注入 Agent system prompt；插件来自 Open VSX / manifest.json 声明 can_daemon 的常驻服务经 pusaplugin:// 反代；plugin_smart_ui_generate 依据项目摘要生成可执行动作面板 JSON。"},
+  {n:"⑤ 数据与持久化",k:"dir",d:"核心 11 张 SQLite 表存于 data/server.db（Web）或用户数据目录 pusa/wallets/<ns>/app.db（桌面）；代码索引用独立 SQLite（workspace hash 定位）；交易所凭证 AES-GCM 加密存 app_settings。"},
   {n:"⑥ 更新与发布",k:"dir",d:"桌面用 Velopack 增量更新：状态栏 Checking → 后台静默下载（delta 优先）→ RestartReady 点击退出应用并重启；非 Velopack 安装走 GitHub Release API 跳发布页。CI pages.yml 部署 site/ 官网。"},
 ],
 };

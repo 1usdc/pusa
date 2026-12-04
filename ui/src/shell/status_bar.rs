@@ -23,7 +23,7 @@ const UPDATE_RECHECK_SECS: u64 = 60 * 60;
 enum UpdateState {
     Checking,
     UpToDate,
-    /// 非 Velopack 安装（`dx serve`、旧 DMG）：只能跳到发布页手动下载。
+    /// 非 Velopack 安装（`dx serve` / 裸 `cargo run`）：只能跳到发布页手动下载。
     Available {
         latest: String,
         url: String,
