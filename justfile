@@ -7,7 +7,7 @@
 # just release-notes # 更新 Release 说明里的下载按钮（可以不用调用）
 # just version # 查看当前版本号和仓库打包版本号
 # just build-server # 构建 amd64 产物 或 PLATFORM=linux/arm64 just build-server
-# just docker-publish # 默认发布 amd64+arm64 多架构镜像 或 PLATFORMS=linux/amd64 just docker-publish
+# just docker-publish # 自动构建缺失产物并发布 amd64+arm64 多架构镜像 或 PLATFORMS=linux/amd64 just docker-publish
 # 服务器安装 curl -fsSL https://raw.githubusercontent.com/1usdc/pusa/main/scripts/server-install.sh | sudo bash -s
 
 

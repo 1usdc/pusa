@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # 构建并推送服务器单镜像（前端 + Caddy + API）到 Docker Hub，默认 amd64 + arm64 多架构。
 #
-# 前置：分别构建两种架构的产物：
-#   just build-server                       # amd64 → dist/server/amd64/
-#   PLATFORM=linux/arm64 just build-server  # arm64 → dist/server/arm64/
+# 产物缺失时会自动调用 build-server.sh 构建，无需手工逐架构执行。
 #
 # 用法：
 #   just docker-publish                              # 推 amd64+arm64，:<版本>-<sha> 与 :latest
@@ -29,35 +27,50 @@ for p in "${PLATFORM_LIST[@]}"; do
   esac
 done
 
-# —— 产物检查：漏一个就会在镜像里炸，不如在这里炸 ——
-missing=0
-if [[ ! -e "${DIST}/web/index.html" ]]; then
-  echo "缺少 ${DIST}/web/index.html" >&2
-  missing=1
-fi
+# —— 产物：缺什么自动构建什么；构建后仍缺才报错 ——
 if (( PUSH )); then
   CHECK_PLATFORMS=("${PLATFORM_LIST[@]}")
 else
   CHECK_PLATFORMS=("${PLATFORM}")
 fi
+
+build_artifacts() {
+  local p="$1" skip_web="${2:-0}"
+  echo "==> 自动构建产物（PLATFORM=${p}）"
+  OUT_DIR="${DIST}" PLATFORM="${p}" SKIP_WEB="${skip_web}" \
+    bash "${ROOT}/scripts/build-server.sh"
+}
+
+if [[ ! -e "${DIST}/web/index.html" ]]; then
+  build_artifacts "${CHECK_PLATFORMS[0]}" 0
+fi
+
+for p in "${CHECK_PLATFORMS[@]}"; do
+  arch="${p##*/}"
+  need=0
+  for f in server libpusa_core.so; do
+    [[ -e "${DIST}/${arch}/${f}" ]] || need=1
+  done
+  if (( need )); then
+    build_artifacts "${p}" 1
+  fi
+done
+
+missing=0
 for p in "${CHECK_PLATFORMS[@]}"; do
   arch="${p##*/}"
   for f in server libpusa_core.so; do
     if [[ ! -e "${DIST}/${arch}/${f}" ]]; then
-      echo "缺少 ${DIST}/${arch}/${f}" >&2
+      echo "error: 构建后仍缺少 ${DIST}/${arch}/${f}" >&2
       missing=1
     fi
   done
 done
-if (( missing )); then
-  echo "" >&2
-  echo "请先构建对应架构产物：" >&2
-  for p in "${CHECK_PLATFORMS[@]}"; do
-    echo "  PLATFORM=${p} just build-server" >&2
-  done
-  echo "（Dockerfile 按 TARGETARCH 从 dist/server/<arch>/ 取二进制）" >&2
-  exit 1
+if [[ ! -e "${DIST}/web/index.html" ]]; then
+  echo "error: 构建后仍缺少 ${DIST}/web/index.html" >&2
+  missing=1
 fi
+(( missing == 0 )) || exit 1
 
 # —— tag：<desktop 版本>-<git sha>[-dirty]，便于回滚时对得上代码 ——
 if [[ -z "${TAG:-}" ]]; then

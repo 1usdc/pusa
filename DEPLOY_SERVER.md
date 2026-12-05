@@ -15,13 +15,14 @@ just pusa-core-linux                    # 默认 x86_64
 just pusa-core-linux aarch64-unknown-linux-gnu   # ARM 服务器
 
 # 全量产物：web(wasm) + server + .so → dist/server/{web/,amd64/,arm64/}
+# 通常不用手动跑：just docker-publish 会自动构建缺失的架构产物。
 just build-server                        # linux/amd64 → dist/server/amd64/
 PLATFORM=linux/arm64 just build-server   # linux/arm64 → dist/server/arm64/
 ```
 
-`just build-server` 的分工：web 在宿主机用 `dx` 打（wasm 与架构无关），
+`just build-server` 的分工：web 在宿主机用 `dx` 打（wasm 与架构无关，可用 `SKIP_WEB=1` 复用），
 server 与 `.so` 在 Linux 容器里编（从 macOS 交叉链接到 linux 很容易踩 linker 坑）。
-多架构镜像需要各跑一次；平铺的 `dist/server/server` 等文件保留给裸跑和旧脚本。
+平铺的 `dist/server/server` 等文件保留给裸跑和旧脚本。
 
 ## 2. 环境变量
 
@@ -50,14 +51,13 @@ for u in ["alice","bob","carol"]:
 
 ```bash
 docker login                                    # 一次即可
-just build-server                               # 先产出 amd64 产物
-PLATFORM=linux/arm64 just build-server          # 再产出 arm64 产物
-just docker-publish                             # 默认构建 + 推送 amd64+arm64 多架构单镜像
+just docker-publish                             # 自动构建缺失产物 + 推送 amd64+arm64 多架构单镜像
 ```
 
 `just docker-publish` 做的事：
 
-- 校验 `dist/server/web/index.html` 与 `dist/server/{amd64,arm64}/{server,libpusa_core.so}` 齐全
+- 检查 `dist/server/web/index.html` 与 `dist/server/{amd64,arm64}/{server,libpusa_core.so}`，
+  缺哪个就自动调用 `build-server` 构建哪个（web 只构建一次）
 - 用 `buildx` 一次构建多架构 manifest（`linux/amd64` + `linux/arm64`），
   打 `<版本>-<git sha>` 与 `latest` 两个 tag
 - 推到 `${DOCKERHUB_NAMESPACE:-uba9}/pusa-server`，**不再需要 `pusa-web` 镜像**
