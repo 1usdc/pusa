@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 构建服务器版产物 → dist/server/{server, web/, libpusa_core.so}
+# 构建服务器版产物 → dist/server/{server, web/, libpusa_core.so, amd64/, arm64/}
 #
 # 分工：
 #   - web（wasm）：在宿主机用 dx 构建，产物与架构无关，可直接复用；
@@ -10,6 +10,8 @@
 #   bash scripts/build-server.sh                    # 默认 linux/amd64
 #   PLATFORM=linux/arm64 bash scripts/build-server.sh
 #   OUT_DIR=/tmp/out bash scripts/build-server.sh
+#
+# 多架构镜像需各架构跑一次；web(wasm) 与架构无关，重复构建只会被覆盖。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -17,8 +19,8 @@ cd "${ROOT}"
 
 PLATFORM="${PLATFORM:-linux/amd64}"
 case "$PLATFORM" in
-  linux/arm64|linux/aarch64) TRIPLE="aarch64-unknown-linux-gnu" ;;
-  linux/amd64|linux/x86_64|"") TRIPLE="x86_64-unknown-linux-gnu" ;;
+  linux/arm64|linux/aarch64) TRIPLE="aarch64-unknown-linux-gnu"; ARCH="arm64" ;;
+  linux/amd64|linux/x86_64|"") TRIPLE="x86_64-unknown-linux-gnu"; ARCH="amd64" ;;
   *) echo "error: 不支持的 PLATFORM=$PLATFORM" >&2; exit 1 ;;
 esac
 OUT="${OUT_DIR:-${ROOT}/dist/server}"
@@ -66,6 +68,13 @@ else
     '
 fi
 
+# 多架构镜像按 TARGETARCH 从对应目录取二进制；平铺文件保留给裸跑和旧脚本。
+ARCH_DIR="${OUT}/${ARCH}"
+mkdir -p "${ARCH_DIR}"
+rm -f "${ARCH_DIR}/server" "${ARCH_DIR}/libpusa_core.so"
+cp -f "${OUT}/server" "${ARCH_DIR}/server"
+cp -f "${OUT}/libpusa_core.so" "${ARCH_DIR}/libpusa_core.so"
+
 echo "==> 3/3 组装 ${OUT}"
 rm -rf "${OUT}/web"
 mkdir -p "${OUT}/web"
@@ -77,6 +86,8 @@ cat <<EOF
   ${OUT}/server
   ${OUT}/web/
   ${OUT}/libpusa_core.so     # 必须与 server 同目录（shared 用 libloading 按 exe 目录查找）
+  ${OUT}/${ARCH}/server     # 多架构镜像用（Dockerfile 按 TARGETARCH 选择）
+  ${OUT}/${ARCH}/libpusa_core.so
 
 启动：
   cd ${OUT}

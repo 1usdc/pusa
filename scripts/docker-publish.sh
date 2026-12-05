@@ -1,37 +1,61 @@
 #!/usr/bin/env bash
-# 构建并推送服务器单镜像到 Docker Hub（前端 + Caddy + API，也适用任意 registry）。
+# 构建并推送服务器单镜像（前端 + Caddy + API）到 Docker Hub，默认 amd64 + arm64 多架构。
 #
-# 前置：先 `PLATFORM=... just build-server` 产出 dist/server/{server,web/,libpusa_core.so}
+# 前置：分别构建两种架构的产物：
+#   just build-server                       # amd64 → dist/server/amd64/
+#   PLATFORM=linux/arm64 just build-server  # arm64 → dist/server/arm64/
 #
 # 用法：
-#   just docker-publish                      # 默认 linux/arm64，推 :<版本>-<sha> 与 :latest
-#   PLATFORM=linux/amd64 just docker-publish
-#   TAG=v1 just docker-publish               # 自定义 tag
-#   PUSH=0 bash scripts/docker-publish.sh    # 只构建不推送（本地验证）
+#   just docker-publish                              # 推 amd64+arm64，:<版本>-<sha> 与 :latest
+#   PLATFORMS=linux/amd64 just docker-publish        # 只推指定架构
+#   TAG=v1 just docker-publish                       # 自定义 tag
+#   PUSH=0 PLATFORM=linux/amd64 bash scripts/docker-publish.sh  # 本地单架构构建验证
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT}"
 
 NAMESPACE="${DOCKERHUB_NAMESPACE:-uba9}"
-PLATFORM="${PLATFORM:-linux/arm64}"
+PLATFORM="${PLATFORM:-linux/amd64}"                       # 仅 PUSH=0 本地构建使用
+PLATFORMS="${PLATFORMS:-linux/amd64,linux/arm64}"         # 推送时的多架构列表
 PUSH="${PUSH:-1}"
 DIST="${DIST:-${ROOT}/dist/server}"
 
-case "${PLATFORM}" in
-  linux/arm64|linux/amd64|linux/arm/v7) ;;
-  *) echo "error: 不支持的 PLATFORM=${PLATFORM}（只用 linux/arm64 或 linux/amd64）" >&2; exit 1 ;;
-esac
+IFS=',' read -ra PLATFORM_LIST <<< "${PLATFORMS}"
+for p in "${PLATFORM_LIST[@]}"; do
+  case "${p}" in
+    linux/amd64|linux/arm64) ;;
+    *) echo "error: 不支持的 PLATFORMS=${PLATFORMS}（只用 linux/amd64、linux/arm64）" >&2; exit 1 ;;
+  esac
+done
 
 # —— 产物检查：漏一个就会在镜像里炸，不如在这里炸 ——
 missing=0
-for f in server libpusa_core.so web/index.html; do
-  [[ -e "${DIST}/${f}" ]] || { echo "缺少 ${DIST}/${f}" >&2; missing=1; }
+if [[ ! -e "${DIST}/web/index.html" ]]; then
+  echo "缺少 ${DIST}/web/index.html" >&2
+  missing=1
+fi
+if (( PUSH )); then
+  CHECK_PLATFORMS=("${PLATFORM_LIST[@]}")
+else
+  CHECK_PLATFORMS=("${PLATFORM}")
+fi
+for p in "${CHECK_PLATFORMS[@]}"; do
+  arch="${p##*/}"
+  for f in server libpusa_core.so; do
+    if [[ ! -e "${DIST}/${arch}/${f}" ]]; then
+      echo "缺少 ${DIST}/${arch}/${f}" >&2
+      missing=1
+    fi
+  done
 done
 if (( missing )); then
   echo "" >&2
-  echo "请先构建产物：  PLATFORM=${PLATFORM} just build-server" >&2
-  echo "（dist/server 里的二进制必须是 ${PLATFORM} 架构，mac 产物进镜像会 exec format error）" >&2
+  echo "请先构建对应架构产物：" >&2
+  for p in "${CHECK_PLATFORMS[@]}"; do
+    echo "  PLATFORM=${p} just build-server" >&2
+  done
+  echo "（Dockerfile 按 TARGETARCH 从 dist/server/<arch>/ 取二进制）" >&2
   exit 1
 fi
 
@@ -52,14 +76,15 @@ if [[ -z "${TAG:-}" ]]; then
 fi
 
 echo "==> 仓库: ${NAMESPACE}"
-echo "==> 平台: ${PLATFORM}"
+echo "==> 平台: $([[ "${PUSH}" == "1" ]] && echo "${PLATFORMS}" || echo "${PLATFORM}")"
 echo "==> 标签: ${TAG}"
 echo "==> 推送: $([[ "${PUSH}" == "1" ]] && echo 是 || echo 否（仅本地构建）)"
 echo ""
 
 build_image() {
   local name="$1" dockerfile="$2"
-  local -a args=(buildx build --platform "${PLATFORM}" -f "${dockerfile}"
+  local plat="$([[ "${PUSH}" == "1" ]] && echo "${PLATFORMS}" || echo "${PLATFORM}")"
+  local -a args=(buildx build --platform "${plat}" -f "${dockerfile}"
     -t "${NAMESPACE}/${name}:${TAG}" --provenance=false)
 
   # latest 只在推送到默认 tag 时覆盖，避免用旧产物把 latest 往回退。
@@ -74,7 +99,7 @@ build_image() {
     args+=(--load)
   fi
 
-  echo "==> 构建 ${name}（${dockerfile}）"
+  echo "==> 构建 ${name}（${dockerfile}，${plat}）"
   docker "${args[@]}" .
   echo "    ✓ ${NAMESPACE}/${name}:${TAG}"
   echo ""
@@ -88,8 +113,9 @@ if [[ "${PUSH}" != "1" ]]; then
 fi
 
 cat <<EOF
-已推送：
+已推送多架构镜像：
   ${NAMESPACE}/pusa-server:${TAG}
+  ${NAMESPACE}/pusa-server:latest
 
 服务器升级（自动检测，无需 --upgrade）：
   sudo bash server-install.sh --tag ${TAG}

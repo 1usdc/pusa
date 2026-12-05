@@ -30,11 +30,12 @@ RUN --mount=type=cache,id=pusa-apt-cache,target=/var/cache/apt,sharing=locked \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /work
-# 构建上下文是仓库根目录：产物来自 `just build-server`（→ dist/server/）。
-# 注意 dist/server/ 必须由 Linux 目标架构编译产出，mac 产物进镜像会在容器里 exec format error。
-COPY dist/server/server /work/server
+# 构建上下文是仓库根目录。多架构构建按 TARGETARCH 取对应目录的产物，
+# 需先分别执行 PLATFORM=linux/amd64 与 PLATFORM=linux/arm64 的 just build-server。
+ARG TARGETARCH
+COPY dist/server/${TARGETARCH}/server /work/server
 # 核心是 cdylib，shared/src/ffi.rs 按 current_exe() 所在目录查找 → 必须与 server 同级。
-COPY dist/server/libpusa_core.so /work/libpusa_core.so
+COPY dist/server/${TARGETARCH}/libpusa_core.so /work/libpusa_core.so
 COPY skills /work/skills
 # 单镜像：前端静态站 + Caddy 配置 + 同时拉起两个进程的入口。
 COPY dist/server/web/ /usr/share/caddy/

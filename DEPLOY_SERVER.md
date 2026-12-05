@@ -14,13 +14,14 @@
 just pusa-core-linux                    # 默认 x86_64
 just pusa-core-linux aarch64-unknown-linux-gnu   # ARM 服务器
 
-# 全量产物：web(wasm) + server + .so → dist/server/
-just build-server                        # 默认 linux/amd64
-PLATFORM=linux/arm64 just build-server   # ARM 服务器
+# 全量产物：web(wasm) + server + .so → dist/server/{web/,amd64/,arm64/}
+just build-server                        # linux/amd64 → dist/server/amd64/
+PLATFORM=linux/arm64 just build-server   # linux/arm64 → dist/server/arm64/
 ```
 
 `just build-server` 的分工：web 在宿主机用 `dx` 打（wasm 与架构无关），
 server 与 `.so` 在 Linux 容器里编（从 macOS 交叉链接到 linux 很容易踩 linker 坑）。
+多架构镜像需要各跑一次；平铺的 `dist/server/server` 等文件保留给裸跑和旧脚本。
 
 ## 2. 环境变量
 
@@ -49,23 +50,26 @@ for u in ["alice","bob","carol"]:
 
 ```bash
 docker login                                    # 一次即可
-PLATFORM=linux/amd64 just build-server           # ARM 服务器改成 linux/arm64
-PLATFORM=linux/amd64 just docker-publish         # 构建 + 推送单镜像 pusa-server
+just build-server                               # 先产出 amd64 产物
+PLATFORM=linux/arm64 just build-server          # 再产出 arm64 产物
+just docker-publish                             # 默认构建 + 推送 amd64+arm64 多架构单镜像
 ```
 
 `just docker-publish` 做的事：
 
-- 校验 `dist/server` 三个产物齐全（缺了直接报错，不让你推出一个起不来的镜像）
-- 用 `buildx` 按 `PLATFORM` 构建单个 `pusa-server` 镜像（前端 + Caddy + API），
+- 校验 `dist/server/web/index.html` 与 `dist/server/{amd64,arm64}/{server,libpusa_core.so}` 齐全
+- 用 `buildx` 一次构建多架构 manifest（`linux/amd64` + `linux/arm64`），
   打 `<版本>-<git sha>` 与 `latest` 两个 tag
 - 推到 `${DOCKERHUB_NAMESPACE:-uba9}/pusa-server`，**不再需要 `pusa-web` 镜像**
 
-可覆盖的参数：`TAG=`（自定义 tag）、`PLATFORM=`（默认 linux/arm64）、
-`DOCKERHUB_NAMESPACE=`（改成私有 registry 前缀）、
-`PUSH=0`（只本地构建不出网，等于 `just docker-build`）。
+可覆盖的参数：`PLATFORMS=`（默认 `linux/amd64,linux/arm64`，可只填一个）、
+`TAG=`（自定义 tag）、`DOCKERHUB_NAMESPACE=`（改成私有 registry 前缀）、
+`PUSH=0 PLATFORM=linux/amd64`（本地单架构构建验证，等于 `just docker-build`）。
 
-**架构必须和服务器的 `uname -m` 对齐**：arm64 服务器 → `linux/arm64`，x86 → `linux/amd64`。
-不一致时容器会以 `exec format error` 秒退。
+多架构 manifest 会让 Docker 自动按服务器架构拉取对应镜像；如果只推了单架构，
+服务器架构不匹配时仍会报 `exec format error`，此时用 `PLATFORMS` 只推该架构即可。
+在非 Docker Desktop 的 Linux 宿主机上跨架构构建，先确保 buildx 已安装 QEMU：
+`docker run --privileged --rm tonistiigi/binfmt --install all`。
 
 ### 3.2 服务器安装 / 升级
 
