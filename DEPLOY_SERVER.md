@@ -15,14 +15,13 @@ just pusa-core-linux                    # 默认 x86_64
 just pusa-core-linux aarch64-unknown-linux-gnu   # ARM 服务器
 
 # 全量产物：web(wasm) + server + .so → dist/server/{web/,amd64/,arm64/}
-# 通常不用手动跑：just docker-publish 会自动构建缺失的架构产物。
-just build-server                        # linux/amd64 → dist/server/amd64/
-PLATFORM=linux/arm64 just build-server   # linux/arm64 → dist/server/arm64/
+just build-server                        # 默认一次构建 amd64 + arm64，web 只打一次
+PLATFORMS=linux/amd64 just build-server  # 只构建指定架构（很少需要）
 ```
 
-`just build-server` 的分工：web 在宿主机用 `dx` 打（wasm 与架构无关，可用 `SKIP_WEB=1` 复用），
-server 与 `.so` 在 Linux 容器里编（从 macOS 交叉链接到 linux 很容易踩 linker 坑）。
-平铺的 `dist/server/server` 等文件保留给裸跑和旧脚本。
+`just build-server` 默认同时产出两种架构：web 在宿主机用 `dx` 打一次（wasm 与架构无关，
+可用 `SKIP_WEB=1` 复用），server 与 `.so` 在匹配架构的 Linux 里编，非本机架构自动走 Docker。
+平铺的 `dist/server/server` 等文件取第一个架构，保留给裸跑和旧脚本。
 
 ## 2. 环境变量
 

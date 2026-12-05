@@ -27,34 +27,28 @@ for p in "${PLATFORM_LIST[@]}"; do
   esac
 done
 
-# —— 产物：缺什么自动构建什么；构建后仍缺才报错 ——
+# —— 产物：缺失就调用一次 build-server（默认双架构），构建后仍缺才报错 ——
 if (( PUSH )); then
   CHECK_PLATFORMS=("${PLATFORM_LIST[@]}")
+  BUILD_PLATFORMS="${PLATFORMS}"
 else
   CHECK_PLATFORMS=("${PLATFORM}")
+  BUILD_PLATFORMS="${PLATFORM}"
 fi
 
-build_artifacts() {
-  local p="$1" skip_web="${2:-0}"
-  echo "==> 自动构建产物（PLATFORM=${p}）"
-  OUT_DIR="${DIST}" PLATFORM="${p}" SKIP_WEB="${skip_web}" \
-    bash "${ROOT}/scripts/build-server.sh"
-}
-
-if [[ ! -e "${DIST}/web/index.html" ]]; then
-  build_artifacts "${CHECK_PLATFORMS[0]}" 0
-fi
-
+need_build=0
+[[ -e "${DIST}/web/index.html" ]] || need_build=1
 for p in "${CHECK_PLATFORMS[@]}"; do
   arch="${p##*/}"
-  need=0
   for f in server libpusa_core.so; do
-    [[ -e "${DIST}/${arch}/${f}" ]] || need=1
+    [[ -e "${DIST}/${arch}/${f}" ]] || need_build=1
   done
-  if (( need )); then
-    build_artifacts "${p}" 1
-  fi
 done
+if (( need_build )); then
+  echo "==> 自动构建产物（PLATFORMS=${BUILD_PLATFORMS}）"
+  env -u PLATFORM OUT_DIR="${DIST}" PLATFORMS="${BUILD_PLATFORMS}" \
+    bash "${ROOT}/scripts/build-server.sh"
+fi
 
 missing=0
 for p in "${CHECK_PLATFORMS[@]}"; do
