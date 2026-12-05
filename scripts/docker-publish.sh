@@ -91,6 +91,6 @@ cat <<EOF
 已推送：
   ${NAMESPACE}/pusa-server:${TAG}
 
-服务器升级：
-  sudo bash server-install.sh --upgrade --tag ${TAG}
+服务器升级（自动检测，无需 --upgrade）：
+  sudo bash server-install.sh --tag ${TAG}
 EOF

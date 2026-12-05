@@ -67,25 +67,24 @@ PLATFORM=linux/amd64 just docker-publish         # 构建 + 推送单镜像 pusa
 **架构必须和服务器的 `uname -m` 对齐**：arm64 服务器 → `linux/arm64`，x86 → `linux/amd64`。
 不一致时容器会以 `exec format error` 秒退。
 
-### 3.2 服务器安装
+### 3.2 服务器安装 / 升级
+
+一条命令即可，不需要 `--install-docker` 或 `--upgrade`：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/1usdc/pusa/main/scripts/server-install.sh -o pusa-install.sh
-sudo bash pusa-install.sh --users alice,bob,carol
+sudo bash pusa-install.sh                          # 自动判断：首次安装或升级
+sudo bash pusa-install.sh --users alice,bob,carol  # 首次安装时指定账号
+sudo bash pusa-install.sh --tag 1.1.13-11abaf1     # 指定版本（可回滚）
 ```
 
-脚本会：探测架构 → 校验 Docker/compose → 生成每人一条令牌 → 写 `/opt/pusa/.env`（600）
-→ 生成 `docker-compose.yml`（内嵌，服务器不需要 clone 仓库）→ `compose pull && up -d`
-→ 等 `pusa-server` healthy → 从容器内部打 `/health` → 打印每人带令牌的地址。
+脚本会：探测架构 → Docker 缺失时自动安装（含国内源回退）→ 按 `/opt/pusa/.env` 是否存在
+决定首次安装/升级 → 校验 compose → 生成 `docker-compose.yml`（内嵌，服务器不需要 clone 仓库）
+→ `compose pull && up -d` → 等 `pusa-server` healthy → 从容器内部打 `/health` → 打印每人带令牌的地址。
 
-### 3.3 升级
+### 3.3 升级说明
 
-```bash
-sudo bash pusa-install.sh --upgrade                      # 拉 latest
-sudo bash pusa-install.sh --upgrade --tag 1.1.13-11abaf1 # 指定版本（可回滚）
-```
-
-`--upgrade` 会**保留 `.env` 里的令牌与端口**，只换镜像 tag 并重启；不传 `--tag` 时沿用现有 tag。
+已有 `/opt/pusa/.env` 即视为升级：**保留令牌与端口**，只按参数更新并重启；不传 `--tag` 时沿用现有 tag。
 想全自动跟新：`--with-watchtower`（watchtower 每 5 分钟检查一次，单容器滚动替换）。
 
 ### 3.4 手动 compose（不用安装脚本时）

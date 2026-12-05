@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # Pusa 服务器一键部署 / 升级（自包含，不需要 clone 仓库）。
 #
-# 首次安装：
+# 用法（一条命令即可；Docker 缺失时自动安装，按 .env 是否存在自动判断首次安装/升级）：
 #   curl -fsSL https://raw.githubusercontent.com/1usdc/pusa/main/scripts/server-install.sh -o pusa-install.sh
 #   sudo bash pusa-install.sh --users alice,bob,carol
 #
-# 升级（保留令牌与数据）：
-#   sudo bash pusa-install.sh --upgrade
-#   sudo bash pusa-install.sh --upgrade --tag 1.1.13-11abaf1
+# 指定镜像 tag（回滚）：
+#   sudo bash pusa-install.sh --tag 1.1.13-11abaf1
 #
 # 常用参数：
 #   --dir /opt/pusa          安装目录（默认 /opt/pusa）
@@ -17,7 +16,7 @@
 #   --prefix uba9            镜像命名空间（默认 uba9）
 #   --platform linux/arm64   镜像架构（默认按 uname -m 自动判断）
 #   --with-watchtower        开启 5 分钟自动拉新镜像
-#   --install-docker         没装 docker 时自动安装（失败依次回退 GitHub/阿里云、Gitee 国内源）
+#   默认行为                 Docker 缺失自动装；有 .env 即升级，否则首次安装
 #   --no-openai              跳过 OPENAI_API_KEY 交互（用它自己的环境变量/后续手填）
 set -euo pipefail
 
@@ -29,7 +28,6 @@ PREFIX_ARG=""
 PLATFORM=""
 UPGRADE=0
 WATCHTOWER=0
-INSTALL_DOCKER=0
 SKIP_OPENAI=0
 
 while [[ $# -gt 0 ]]; do
@@ -40,11 +38,11 @@ while [[ $# -gt 0 ]]; do
     --port) PORT_ARG="${2:?}"; shift 2 ;;
     --prefix) PREFIX_ARG="${2:?}"; shift 2 ;;
     --platform) PLATFORM="${2:?}"; shift 2 ;;
-    --upgrade) UPGRADE=1; shift ;;
+    # 旧参数保留兼容：这些行为已是默认，无需再显式传。
+    --upgrade|--install-docker) shift ;;
     --with-watchtower) WATCHTOWER=1; shift ;;
-    --install-docker) INSTALL_DOCKER=1; shift ;;
     --no-openai) SKIP_OPENAI=1; shift ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     *) echo "未知参数：$1（--help 查看用法）" >&2; exit 1 ;;
   esac
 done
@@ -83,14 +81,9 @@ if [[ -z "${PLATFORM}" ]]; then
 fi
 info "目标架构：${PLATFORM}（$(uname -m)）"
 
-# —— docker ——
+# —— docker：缺失就自动安装（官方源失败时回退 GitHub/阿里云、Gitee 国内源）——
 if ! command -v docker >/dev/null 2>&1; then
-  if (( INSTALL_DOCKER )); then
-    install_docker
-  else
-    die "未安装 Docker。先执行安装，或加 --install-docker 让脚本代装（含国内源回退）：
-  curl -fsSL https://get.docker.com | sh"
-  fi
+  install_docker
 fi
 docker info >/dev/null 2>&1 || die "Docker 守护进程不可用（没启动，或当前用户无权限）。试试：sudo systemctl start docker"
 docker compose version >/dev/null 2>&1 || die "缺少 docker compose v2 插件。Debian/Ubuntu：apt install docker-compose-plugin"
@@ -99,18 +92,22 @@ docker compose version >/dev/null 2>&1 || die "缺少 docker compose v2 插件�
 mkdir -p "${DIR}/data"
 cd "${DIR}"
 
+# 有 .env 即升级，没有就是首次安装；不再需要 --upgrade。
+if [[ -f .env ]]; then
+  UPGRADE=1
+  info "检测到 ${DIR}/.env，按升级模式执行（保留令牌与数据）"
+else
+  UPGRADE=0
+  info "未检测到 ${DIR}/.env，按首次安装执行"
+fi
+
 env_get() { grep -E "^${1}=" .env 2>/dev/null | head -1 | cut -d= -f2- || true; }
 
-# —— 已安装则沿用现有配置：没显式传的参数一律不动 ——
-if [[ -f .env ]]; then
+# —— 升级时沿用现有配置：没显式传的参数一律不动 ——
+if (( UPGRADE )); then
   [[ -n "${TAG_ARG}" ]]    || TAG_ARG="$(env_get IMAGE_TAG)"
   [[ -n "${PORT_ARG}" ]]   || PORT_ARG="$(env_get PUSA_PORT)"
   [[ -n "${PREFIX_ARG}" ]] || PREFIX_ARG="$(dirname "$(env_get PUSA_IMAGE_SERVER)")"
-  if (( UPGRADE == 0 )); then
-    warn "${DIR}/.env 已存在，沿用现有令牌与配置（只按参数更新并重启）"
-  fi
-elif (( UPGRADE )); then
-  die "找不到 ${DIR}/.env，--upgrade 需要先完成一次安装"
 fi
 
 TAG="${TAG_ARG:-latest}"

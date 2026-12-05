@@ -8,7 +8,7 @@
 # just version # 查看当前版本号和仓库打包版本号
 # just build-server # 构建docker镜像(amd64) 或 PLATFORM=linux/amd64 just build-server
 # just docker-publish # 发布docker镜像 或 PLATFORM=linux/arm64 just docker-publish
-# 脚本安装 curl -fsSL https://raw.githubusercontent.com/1usdc/pusa/main/scripts/server-install.sh | sudo bash -s -- --install-docker
+# 服务器安装 curl -fsSL https://raw.githubusercontent.com/1usdc/pusa/main/scripts/server-install.sh | sudo bash -s
 
 
 
