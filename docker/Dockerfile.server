@@ -1,7 +1,7 @@
 # 运行时布局：在容器内 `cargo build` 时 `CARGO_MANIFEST_DIR` 为 `/work/pusa-core`，
 # `download_root()` 解析为 `/work/skills`。
 #
-# Node 24 + Python 3（pip）+ uv，供 Agent `exec_bash` 与 SKILL.md 按需装依赖。
+# Node 24 + Python 3（pip）+ uv + Caddy：单容器提供 API、前端静态站与 SSE 反代。
 FROM node:24-bookworm-slim
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
@@ -24,6 +24,7 @@ RUN --mount=type=cache,id=pusa-apt-cache,target=/var/cache/apt,sharing=locked \
     ca-certificates \
     python3 \
     python3-pip \
+    caddy \
     && ln -sf /usr/bin/pip3 /usr/local/bin/pip \
     && update-ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -35,15 +36,21 @@ COPY dist/server/server /work/server
 # 核心是 cdylib，shared/src/ffi.rs 按 current_exe() 所在目录查找 → 必须与 server 同级。
 COPY dist/server/libpusa_core.so /work/libpusa_core.so
 COPY skills /work/skills
-RUN mkdir -p /work/data && chmod +x /work/server
+# 单镜像：前端静态站 + Caddy 配置 + 同时拉起两个进程的入口。
+COPY dist/server/web/ /usr/share/caddy/
+COPY docker/Caddyfile /etc/caddy/Caddyfile
+COPY docker/server-entrypoint.sh /usr/local/bin/server-entrypoint.sh
+RUN mkdir -p /work/data && chmod +x /work/server /usr/local/bin/server-entrypoint.sh
 
 ENV BIND_ADDR=0.0.0.0:8787
 # 每租户一个 sqlite（/work/data/<user>/pusa.db）。不要再设 DATABASE_PATH：
 # 那是单库兼容开关，一旦存在会绕过租户隔离。
 ENV PUSA_DATA_DIR=/work/data
-EXPOSE 8787
+
+# 对外只暴露 Caddy 的 80；API 只在容器内 8787，通过 /v1/* 同源反代。
+EXPOSE 80
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
-    CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/health', timeout=4)" || exit 1
+    CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1/health', timeout=4)" || exit 1
 
-CMD ["/work/server"]
+ENTRYPOINT ["/usr/local/bin/server-entrypoint.sh"]

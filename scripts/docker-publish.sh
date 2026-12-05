@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 构建并推送服务器镜像到 Docker Hub（也适用任意 registry，改 DOCKERHUB_NAMESPACE 即可）。
+# 构建并推送服务器单镜像到 Docker Hub（前端 + Caddy + API，也适用任意 registry）。
 #
 # 前置：先 `PLATFORM=... just build-server` 产出 dist/server/{server,web/,libpusa_core.so}
 #
@@ -8,7 +8,6 @@
 #   PLATFORM=linux/amd64 just docker-publish
 #   TAG=v1 just docker-publish               # 自定义 tag
 #   PUSH=0 bash scripts/docker-publish.sh    # 只构建不推送（本地验证）
-#   ONLY=server bash scripts/docker-publish.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -17,7 +16,6 @@ cd "${ROOT}"
 NAMESPACE="${DOCKERHUB_NAMESPACE:-uba9}"
 PLATFORM="${PLATFORM:-linux/arm64}"
 PUSH="${PUSH:-1}"
-ONLY="${ONLY:-}"
 DIST="${DIST:-${ROOT}/dist/server}"
 
 case "${PLATFORM}" in
@@ -82,12 +80,7 @@ build_image() {
   echo ""
 }
 
-if [[ "${ONLY}" != "web" ]]; then
-  build_image pusa-server docker/Dockerfile.server
-fi
-if [[ "${ONLY}" != "server" ]]; then
-  build_image pusa-web docker/Dockerfile.web
-fi
+build_image pusa-server docker/Dockerfile.server
 
 if [[ "${PUSH}" != "1" ]]; then
   echo "已完成本地构建（未推送）。推送用：just docker-publish"
@@ -97,7 +90,6 @@ fi
 cat <<EOF
 已推送：
   ${NAMESPACE}/pusa-server:${TAG}
-  ${NAMESPACE}/pusa-web:${TAG}
 
 服务器升级：
   sudo bash server-install.sh --upgrade --tag ${TAG}

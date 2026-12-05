@@ -49,18 +49,19 @@ for u in ["alice","bob","carol"]:
 
 ```bash
 docker login                                    # 一次即可
-PLATFORM=linux/arm64 just build-server           # 产出 dist/server/{server,web/,libpusa_core.so}
-just docker-publish                              # 构建 + 推送 pusa-server / pusa-web
+PLATFORM=linux/amd64 just build-server           # ARM 服务器改成 linux/arm64
+PLATFORM=linux/amd64 just docker-publish         # 构建 + 推送单镜像 pusa-server
 ```
 
 `just docker-publish` 做的事：
 
 - 校验 `dist/server` 三个产物齐全（缺了直接报错，不让你推出一个起不来的镜像）
-- 用 `buildx` 按 `PLATFORM` 构建两个镜像，打 `<版本>-<git sha>` 与 `latest` 两个 tag
-- 推到 `${DOCKERHUB_NAMESPACE:-uba9}/pusa-server` 与 `/pusa-web`
+- 用 `buildx` 按 `PLATFORM` 构建单个 `pusa-server` 镜像（前端 + Caddy + API），
+  打 `<版本>-<git sha>` 与 `latest` 两个 tag
+- 推到 `${DOCKERHUB_NAMESPACE:-uba9}/pusa-server`，**不再需要 `pusa-web` 镜像**
 
 可覆盖的参数：`TAG=`（自定义 tag）、`PLATFORM=`（默认 linux/arm64）、
-`DOCKERHUB_NAMESPACE=`（改成私有 registry 前缀）、`ONLY=server`（只发一个）、
+`DOCKERHUB_NAMESPACE=`（改成私有 registry 前缀）、
 `PUSH=0`（只本地构建不出网，等于 `just docker-build`）。
 
 **架构必须和服务器的 `uname -m` 对齐**：arm64 服务器 → `linux/arm64`，x86 → `linux/amd64`。
@@ -85,15 +86,14 @@ sudo bash pusa-install.sh --upgrade --tag 1.1.13-11abaf1 # 指定版本（可回
 ```
 
 `--upgrade` 会**保留 `.env` 里的令牌与端口**，只换镜像 tag 并重启；不传 `--tag` 时沿用现有 tag。
-想全自动跟新：`--with-watchtower`（watchtower 每 5 分钟检查一次，配合 `depends_on: service_healthy`
-做滚动替换，server 起稳了才切 web）。
+想全自动跟新：`--with-watchtower`（watchtower 每 5 分钟检查一次，单容器滚动替换）。
 
 ### 3.4 手动 compose（不用安装脚本时）
 
 ```bash
 cd docker
 cp .env.example .env        # 填 PUSA_USERS / OPENAI_API_KEY / PUSA_PLATFORM
-docker compose up -d server web
+docker compose up -d
 ```
 
 ## 3B. 路线 B：单进程裸跑
@@ -113,7 +113,7 @@ OPENAI_API_KEY=sk-... BIND_ADDR=0.0.0.0:8787 \
 
 ## 4. 反代（SSE 必配）
 
-compose 里的 `docker/nginx-web.conf.template` 已包含以下配置；自建反代照抄：
+镜像内的 `docker/Caddyfile` 已对 `/v1/*` 关闭缓冲；若外层再加自建反代，请照抄以下配置：
 
 ```nginx
 location /v1/ {
@@ -147,9 +147,9 @@ location /v1/ {
 ## 6. 验证
 
 ```bash
-curl -s localhost:8787/health                              # ok（不鉴权）
-curl -s localhost:8787/v1/me -H 'Authorization: Bearer xxx' # {"user":"alice"}
-curl -s -o /dev/null -w '%{http_code}\n' localhost:8787/v1/me  # 401
+curl -s localhost:8080/health                              # ok（走 Caddy，不鉴权）
+curl -s localhost:8080/v1/me -H 'Authorization: Bearer xxx' # {"user":"alice"}
+curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/v1/me  # 401
 ```
 
 上线前建议先 `PUSA_PREOPEN_USER=alice` 跑一次：它在启动时（主线程）打开一次核心库，

@@ -28,28 +28,18 @@ services:
     volumes:
       - ../data:/work/data
       - ../skills:/work/skills
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/health', timeout=3)"]
-      interval: 5s
-      timeout: 4s
-      retries: 5
-      start_period: 10s
-
-  web:
-    image: "${PUSA_IMAGE_WEB:-uba9/pusa-web}:${IMAGE_TAG:-latest}"
-    platform: "${PUSA_PLATFORM:-linux/arm64}"
-    container_name: pusa-web
-    depends_on:
-      server:
-        condition: service_healthy
+    # 单镜像：Caddy 监听 80，API 只在容器内 8787。
     ports:
       - "${PUSA_PORT:-8080}:80"
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 5
+      start_period: 10s
 
   # 自动拉新镜像。默认不启动（需要 ~/.docker/config.json 存在且镜像仓库可读），
   # 用 `docker compose --profile autoupdate up -d` 或安装脚本 --with-watchtower 开启。
@@ -66,6 +56,6 @@ services:
       WATCHTOWER_CLEANUP: "true"
       WATCHTOWER_POLL_INTERVAL: 300
       WATCHTOWER_LABEL_ENABLE: "true"
-      # 一个容器一个容器地重建；配合 web 的 depends_on healthy，升级时不会出现两个容器同时不可用。
+      # 单容器滚动重建，避免升级瞬间对外不可用。
       WATCHTOWER_ROLLING_RESTART: "true"
     restart: unless-stopped

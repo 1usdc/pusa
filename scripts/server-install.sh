@@ -145,7 +145,6 @@ PUSA_PLATFORM=${PLATFORM}
 IMAGE_TAG=${TAG}
 PUSA_PORT=${PORT}
 PUSA_IMAGE_SERVER=${PREFIX}/pusa-server
-PUSA_IMAGE_WEB=${PREFIX}/pusa-web
 PUSA_USERS=${TOKENS}
 PUSA_DISABLED_TOOLS=exec_bash
 OPENAI_API_KEY=${OPENAI_KEY}
@@ -168,7 +167,6 @@ set_env PUSA_PLATFORM "${PLATFORM}"
 set_env IMAGE_TAG "${TAG}"
 set_env PUSA_PORT "${PORT}"
 set_env PUSA_IMAGE_SERVER "${PREFIX}/pusa-server"
-set_env PUSA_IMAGE_WEB "${PREFIX}/pusa-web"
 
 # —— compose（内嵌，避免服务器上没有仓库文件）——
 # 与 docker/docker-compose.yml 保持等价，改动需两份同步。
@@ -191,28 +189,18 @@ services:
       # 每员工一个 sqlite：./data/<user>/pusa.db
       - ./data:/work/data
       # 不挂 ./skills：技能已烤进镜像，挂一个空目录会把镜像内技能全部遮住。
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/health', timeout=3)"]
-      interval: 5s
-      timeout: 4s
-      retries: 5
-      start_period: 20s
-
-  web:
-    image: "${PUSA_IMAGE_WEB}:${IMAGE_TAG}"
-    platform: "${PUSA_PLATFORM}"
-    container_name: pusa-web
-    depends_on:
-      server:
-        condition: service_healthy
+    # 单镜像：Caddy 监听 80，API 只在容器内 8787。
     ports:
       - "${PUSA_PORT}:80"
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 5
+      start_period: 20s
 
   watchtower:
     image: containrrr/watchtower:1.7.1
@@ -233,10 +221,12 @@ info "拉取镜像 ${PREFIX}/pusa-server:${TAG}"
 docker compose pull || die "拉取失败。私有仓库需要先 docker login；或确认该 tag 已推送"
 
 info "启动 / 重启"
+# 老版本是双容器；先删掉旧 web，避免它占用 ${PORT} 导致新容器起不来。
+docker rm -f pusa-web >/dev/null 2>&1 || true
 if (( WATCHTOWER )); then
-  docker compose --profile autoupdate up -d
+  docker compose --profile autoupdate up -d --remove-orphans
 else
-  docker compose up -d server web
+  docker compose up -d --remove-orphans
 fi
 
 # —— 等待 server healthy ——
@@ -254,8 +244,8 @@ done
 [[ "${st}" == "healthy" ]] || warn "180s 内未进入 healthy，继续观察：docker logs -f pusa-server"
 
 # —— 走容器内部校验，绕开防火墙 ——
-if docker exec pusa-web curl -fsS http://server:8787/health >/dev/null 2>&1; then
-  info "健康检查通过（web → server）"
+if docker exec pusa-server python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1/health', timeout=3)" >/dev/null 2>&1; then
+  info "健康检查通过（Caddy → server）"
 else
   warn "/health 校验失败，检查：docker logs pusa-server"
 fi
@@ -281,4 +271,4 @@ echo " 日志：     docker logs -f pusa-server"
 echo " 状态：     docker compose -f ${DIR}/docker-compose.yml ps"
 echo "————————————————————————————————————————"
 echo
-echo "对外提供服务前请加 HTTPS 反代（令牌在 URL 里，且 SSE 需要关 proxy_buffering）。"
+echo "对外提供服务前请加 HTTPS 反代（令牌在 URL 里；容器内 Caddy 已对 SSE 关闭缓冲）。"
