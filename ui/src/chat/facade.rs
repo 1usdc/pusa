@@ -171,8 +171,8 @@ pub async fn probe_v1_models_endpoint(_base: &str, _api_key: &str) -> bool {
 /// Web WASM 下 API 根地址。
 ///
 /// 优先级：`localStorage.pusa_api_base_url` →（启用 `same-origin-api` 时）**空字符串**（请求走同源 `/v1/*`，由 Nginx 反代）→
-/// 编译期 `CLAW_SERVER_URL`（非空）→ 若页面 host 非 localhost/127.0.0.1 则 `{protocol}//{host}:8787` →
-/// 默认 `http://127.0.0.1:8787`。
+/// 编译期 `CLAW_SERVER_URL`（非空）→ 若页面 host 非 localhost/127.0.0.1 则 `{protocol}//{host}:8500` →
+/// 默认 `http://127.0.0.1:8500`。
 #[cfg(target_arch = "wasm32")]
 pub fn api_base_url() -> String {
     #[cfg(feature = "web")]
@@ -198,7 +198,7 @@ pub fn api_base_url() -> String {
         return u;
     }
     #[cfg(not(all(feature = "web", feature = "same-origin-api")))]
-    "http://127.0.0.1:8787".to_string()
+    "http://127.0.0.1:8500".to_string()
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
@@ -214,10 +214,10 @@ fn browser_api_base_from_local_storage() -> Option<String> {
     Some(t.to_string())
 }
 
-/// 页面从局域网 IP 打开时，API 应落在同一台机器的 `8787`（需 `BIND_ADDR=0.0.0.0:8787` 启动 server）。未启用 `same-origin-api` 时使用。
+/// 页面从局域网 IP 打开时，API 应落在同一台机器的 `8500`（需 `BIND_ADDR=0.0.0.0:8500` 启动 server）。未启用 `same-origin-api` 时使用。
 ///
 /// Dioxus dev server 在 macOS 上可能把页面暴露为 `198.18.0.1:8080`，但本地 API server
-/// 默认只监听 `127.0.0.1:8787`。这种虚拟地址不能用来推导 API host，否则聊天请求会卡在
+/// 默认只监听 `127.0.0.1:8500`。这种虚拟地址不能用来推导 API host，否则聊天请求会卡在
 /// 错误目标上；让它回落到默认 localhost。
 #[cfg(all(
     target_arch = "wasm32",
@@ -232,7 +232,7 @@ fn browser_api_base_same_host_default_port() -> Option<String> {
     if host.is_empty() || host == "localhost" || host == "127.0.0.1" || host == "198.18.0.1" {
         return None;
     }
-    Some(format!("{protocol}//{host}:8787"))
+    Some(format!("{protocol}//{host}:8500"))
 }
 
 /// 执行一轮流式对话，`on_event` 在主流程线程被同步调用（可安全更新 Dioxus `Signal`）。

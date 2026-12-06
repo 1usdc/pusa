@@ -152,11 +152,26 @@ fn WebAppShell() -> Element {
     let active_file_path = use_signal(|| None::<String>);
     let active_role_name = use_signal(String::new);
     let show_settings_modal = use_signal(|| false);
+    let mut show_admin = use_signal(|| false);
     let developer_mode = use_signal(crate::shell::dev_mode::load);
     // 必须在子组件首次 `use_toast()` 之前调用：把全局 toast ctx 注入到 Dioxus context。
     let _toast_ctx = use_init_toast_ctx();
+    let mut me = use_signal(|| None::<protocol::MeResponse>);
+    let mut auth_checked = use_signal(|| false);
     let llm_models_refresh = use_signal(|| 0u32);
     use_context_provider(|| crate::shell::LlmModelsRefresh(llm_models_refresh));
+
+    // 启动时校验会话；未登录时只渲染登录页，绝不暴露业务 UI。
+    use_effect(move || {
+        if auth_checked() {
+            return;
+        }
+        spawn(async move {
+            let identity = crate::web::auth::fetch_me().await;
+            me.set(identity);
+            auth_checked.set(true);
+        });
+    });
 
     use_effect(move || {
         crate::shell::dev_mode::sync_body_to(developer_mode());
@@ -170,6 +185,8 @@ fn WebAppShell() -> Element {
     use_context_provider(|| crate::shell::dev_mode::DeveloperMode(developer_mode));
     use_context_provider(|| crate::web::ShellChromeCtx {
         show_settings_modal,
+        show_admin,
+        me,
     });
     let open_browser_tick = use_signal(|| 0u64);
     use_context_provider(|| crate::shell::browser::OpenBrowserTick(open_browser_tick));
@@ -205,18 +222,35 @@ fn WebAppShell() -> Element {
         document::Link { rel: "stylesheet", href: STYLES_CSS }
         div {
             class: "app-shell",
-            Console {
-                show_sidebar,
-                show_center,
-                show_terminal,
-                show_chat,
-                chat_history_open,
-                active_file_path,
-                active_role_name,
-            }
-            StatusBar { show_terminal, active_file_path, active_role_name }
-            if show_settings_modal() {
-                WebSettingsPage { show_settings_modal }
+            if auth_checked() {
+                if me().is_none() {
+                    crate::web::login::LoginPage {
+                        on_success: EventHandler::new(move |_| {
+                            spawn(async move {
+                                me.set(crate::web::auth::fetch_me().await);
+                            });
+                        }),
+                    }
+                } else {
+                    Console {
+                        show_sidebar,
+                        show_center,
+                        show_terminal,
+                        show_chat,
+                        chat_history_open,
+                        active_file_path,
+                        active_role_name,
+                    }
+                    StatusBar { show_terminal, active_file_path, active_role_name }
+                    if show_settings_modal() {
+                        WebSettingsPage { show_settings_modal }
+                    }
+                    if show_admin() {
+                        crate::web::admin::AdminPage {
+                            on_close: EventHandler::new(move |_| show_admin.set(false)),
+                        }
+                    }
+                }
             }
             ToastViewport {}
         }

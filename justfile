@@ -1,4 +1,5 @@
 # 重点流程
+# just pusa-core # 打包闭源内核
 # just desktop-mac # 打包 macOS 桌面应用，重试：BUMP=0 just desktop-mac
 # just push # 推送代码到 Git，同时推送两个仓库
 # just release-mac # 发布 macOS 版本（发布前需要推送到仓库）
@@ -6,10 +7,10 @@
 # just release-windows-merge # 合并发布 Windows 版本
 # just release-notes # 更新 Release 说明里的下载按钮（可以不用调用）
 # just version # 查看当前版本号和仓库打包版本号
-# just build-server # 默认构建 amd64+arm64 双架构产物 或 PLATFORMS=linux/amd64 just build-server
-# just docker-publish # 自动构建缺失产物并发布 amd64+arm64 多架构镜像 或 PLATFORMS=linux/amd64 just docker-publish
+# just build-server # 默认构建 amd64+arm64 双架构产物
+# just docker-publish # 自动构建缺失产物并发布 amd64+arm64 多架构镜像
 # 服务器安装 curl -fsSL https://raw.githubusercontent.com/1usdc/pusa/main/scripts/server-install.sh | sudo bash -s
-
+# just deploy-ssh # ssh部署
 
 
 # 从 docker/.env 注入环境（compose / just server 共用）
@@ -39,7 +40,7 @@ tailwind-watch:
 web:
     bash scripts/web.sh
 
-# Agent API；Web 默认连 http://127.0.0.1:8787（依赖 bash）
+# Agent API；Web 默认连 http://127.0.0.1:8500（依赖 bash）
 [unix]
 server:
     bash scripts/server.sh
@@ -79,6 +80,22 @@ docker-build:
 [unix]
 docker-publish:
     bash scripts/docker-publish.sh
+
+# 本地构建 → 直接把镜像 tar 传到服务器 → ssh 控制启动（完全不经过 Docker Hub）
+# 服务器零基础也行：没有 .env 时自动离线初始化（建目录 / 缺 Docker 就地装 / 生成配置 / 起服务）
+# 服务器地址写在 docker/.env 的 HOST=（root@ip 或 user@ip），之后直接 just deploy-ssh
+# HOST=root@1.2.3.4 just deploy-ssh            # 也可临时用环境变量覆盖
+# HOST=root@1.2.3.4 just deploy-ssh status     # status / logs / up
+# SKIP_BUILD=1 just deploy-ssh                 # 复用 dist/server，只重打镜像传过去
+[unix]
+deploy-ssh action="deploy":
+    bash scripts/deploy-ssh.sh {{action}}
+
+# 预构建 Rust 构建镜像（带 pkg-config/libssl-dev），避免每次 build-server 都 apt-get
+# 之后：PUSA_BUILD_IMAGE=pusa-rust-builder:1.96 just build-server
+[unix]
+builder-image:
+    bash scripts/builder-image.sh
 
 # 无 vendor 产物，或源码比产物新 → 自动 just pusa-core
 [unix]

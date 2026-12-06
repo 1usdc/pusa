@@ -2,8 +2,6 @@
 
 mod ffi;
 
-pub mod db;
-
 pub use protocol;
 
 use std::path::Path;
@@ -265,44 +263,6 @@ impl RuntimeContext {
         run_id: i64,
     ) -> Result<Option<protocol::AgentRunDetailDto>> {
         self.call_json_opt_async("agent_run_detail", json!({ "run_id": run_id }))
-            .await
-    }
-
-    pub async fn auth_any_wallet_exists(&self) -> Result<bool> {
-        self.call_json_async("auth_any_wallet_exists", ffi::args_empty())
-            .await
-    }
-
-    pub async fn auth_get_by_wallet(&self, wallet: &str) -> Result<Option<db::AuthAccount>> {
-        self.call_json_opt_async("auth_get_by_wallet", json!({ "wallet": wallet }))
-            .await
-    }
-
-    pub async fn auth_upsert_wallet(
-        &self,
-        wallet: &str,
-        chain_id: Option<i64>,
-        aliyun: Option<(String, String)>,
-        token: Option<(String, String, i64)>,
-        login_source: Option<&str>,
-    ) -> Result<db::AuthAccount> {
-        let aliyun_json = aliyun.map(|(a, b)| json!([a, b]));
-        let token_json = token.map(|(a, b, c)| json!([a, b, c]));
-        self.call_json_async(
-            "auth_upsert_wallet",
-            json!({
-                "wallet": wallet,
-                "chain_id": chain_id,
-                "aliyun": aliyun_json,
-                "token": token_json,
-                "login_source": login_source,
-            }),
-        )
-        .await
-    }
-
-    pub async fn auth_clear_tokens(&self, wallet: &str) -> Result<()> {
-        self.call_unit_async("auth_clear_tokens", json!({ "wallet": wallet }))
             .await
     }
 

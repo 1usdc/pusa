@@ -1,12 +1,12 @@
 :80 {
 	# 后端健康检查：走 Caddy 自己的 80 端口，绕开宿主机防火墙。
 	handle /health {
-		reverse_proxy 127.0.0.1:8787
+		reverse_proxy 127.0.0.1:8500
 	}
 
 	# API 与 SSE：同源反代，Caddy 默认不缓冲响应体；-1 显式关闭刷写间隔。
 	handle /v1/* {
-		reverse_proxy 127.0.0.1:8787 {
+		reverse_proxy 127.0.0.1:8500 {
 			flush_interval -1
 		}
 	}

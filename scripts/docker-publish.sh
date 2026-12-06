@@ -8,6 +8,7 @@
 #   PLATFORMS=linux/amd64 just docker-publish        # 只推指定架构
 #   TAG=v1 just docker-publish                       # 自定义 tag
 #   PUSH=0 PLATFORM=linux/amd64 bash scripts/docker-publish.sh  # 本地单架构构建验证
+#   DOCKER_BUILD_NETWORK=bridge just docker-publish             # 不用 host 网络（如 CI 直连环境）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,6 +19,9 @@ PLATFORM="${PLATFORM:-linux/amd64}"                       # 仅 PUSH=0 本地构
 PLATFORMS="${PLATFORMS:-linux/amd64,linux/arm64}"         # 推送时的多架构列表
 PUSH="${PUSH:-1}"
 DIST="${DIST:-${ROOT}/dist/server}"
+# 本机 Clash/Mihomo fake-ip 会让 buildx bridge 网络里的 apt 连不上 198.18.x.x，
+# 默认复用宿主机网络；设为 bridge 可关闭。
+DOCKER_BUILD_NETWORK="${DOCKER_BUILD_NETWORK:-host}"
 
 IFS=',' read -ra PLATFORM_LIST <<< "${PLATFORMS}"
 for p in "${PLATFORM_LIST[@]}"; do
@@ -93,6 +97,9 @@ build_image() {
   local plat="$([[ "${PUSH}" == "1" ]] && echo "${PLATFORMS}" || echo "${PLATFORM}")"
   local -a args=(buildx build --platform "${plat}" -f "${dockerfile}"
     -t "${NAMESPACE}/${name}:${TAG}" --provenance=false)
+  if [[ -n "${DOCKER_BUILD_NETWORK}" ]]; then
+    args+=(--network "${DOCKER_BUILD_NETWORK}")
+  fi
 
   # latest 只在推送到默认 tag 时覆盖，避免用旧产物把 latest 往回退。
   if [[ "${PUSH}" == "1" && -z "${TAG_IS_OLD:-}" ]]; then

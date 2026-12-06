@@ -15,11 +15,15 @@ services:
     container_name: pusa-server
     user: root
     environment:
-      BIND_ADDR: "0.0.0.0:8787"
+      BIND_ADDR: "0.0.0.0:8500"
       # 每员工一个子目录 + 独立 sqlite（data/<user>/pusa.db）。
       # 注意：**不要**再设 DATABASE_PATH——一旦设置会退回单库模式，租户隔离失效。
       PUSA_DATA_DIR: "/work/data"
-      # 令牌表：alice:tokenA,bob:tokenB。留空 = 不鉴权（仅本机调试）。
+      # 账号密码存 /work/data/users.json（首次启动自动生成 admin + 随机密码，600）。
+      # 可选：指定 admin 初始密码与会话有效期（秒）。
+      PUSA_ADMIN_PASSWORD: "${PUSA_ADMIN_PASSWORD:-}"
+      PUSA_SESSION_TTL_SECS: "${PUSA_SESSION_TTL_SECS:-86400}"
+      # 兼容旧版静态令牌 alice:tokenA,bob:tokenB；通常留空。
       PUSA_USERS: "${PUSA_USERS:-}"
       # 无沙箱部署默认关掉任意命令执行；需要时改成空串再自行隔离。
       PUSA_DISABLED_TOOLS: "${PUSA_DISABLED_TOOLS:-exec_bash}"
@@ -28,7 +32,7 @@ services:
     volumes:
       - ../data:/work/data
       - ../skills:/work/skills
-    # 单镜像：Caddy 监听 80，API 只在容器内 8787。
+    # 单镜像：Caddy 监听 80，API 只在容器内 8500。
     ports:
       - "${PUSA_PORT:-8080}:80"
     labels:

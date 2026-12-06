@@ -1,5 +1,5 @@
 # 静态站 + 同源反代：浏览器只访问 80/443
-#   /v1/* → claw-rs server :8787（业务 API）
+#   /v1/* → claw-rs server :8500（业务 API）
 # 浏览器一律走同源，绕开 CORS。
 server {
     listen 80;
@@ -8,7 +8,7 @@ server {
     index index.html;
 
     location /v1/ {
-        proxy_pass http://server:8787;
+        proxy_pass http://server:8500;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;

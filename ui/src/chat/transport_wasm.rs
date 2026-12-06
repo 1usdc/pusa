@@ -44,10 +44,12 @@ pub(crate) fn drain_sse_buffer(
     Ok(())
 }
 
-/// GET `/v1/about`（无需登录）。
+/// GET `/v1/about`。
 pub async fn load_about_info(base_url: &str) -> anyhow::Result<AboutInfoDto> {
     let url = format!("{}/v1/about", base_url.trim_end_matches('/'));
-    let resp = gloo_net::http::Request::get(&url).send().await?;
+    let resp = crate::web::auth::with_auth(gloo_net::http::Request::get(&url))
+        .send()
+        .await?;
     if !resp.ok() {
         anyhow::bail!("about HTTP {}", resp.status());
     }

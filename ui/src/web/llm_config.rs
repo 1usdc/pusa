@@ -2,6 +2,7 @@
 
 #![cfg(all(target_arch = "wasm32", feature = "web"))]
 
+use crate::web::auth;
 use gloo_net::http::Request;
 use protocol::{LlmApiProvider, LlmConfigDto, LlmCredentialUpsertBody};
 
@@ -12,7 +13,7 @@ pub async fn fetch_llm_config() -> Option<protocol::LlmConfigDto> {
     let base_owned = crate::chat::api_base_url();
     let base = base_owned.trim_end_matches('/');
     let url = format!("{base}/v1/llm/config");
-    let resp = Request::get(&url).send().await.ok()?;
+    let resp = auth::with_auth(Request::get(&url)).send().await.ok()?;
     if !resp.ok() {
         return None;
     }
@@ -45,7 +46,12 @@ async fn save_llm_config_full(
         clear_api_key,
         clear_openai_v1_base,
     };
-    let resp = Request::put(&url).json(&body).ok()?.send().await.ok()?;
+    let resp = auth::with_auth(Request::put(&url))
+        .json(&body)
+        .ok()?
+        .send()
+        .await
+        .ok()?;
     if !resp.ok() {
         return None;
     }
@@ -57,7 +63,7 @@ pub async fn fetch_server_openai_configured() -> Option<bool> {
     let base_owned = crate::chat::api_base_url();
     let base = base_owned.trim_end_matches('/');
     let url = format!("{base}/v1/llm/status");
-    let resp = Request::get(&url).send().await.ok()?;
+    let resp = auth::with_auth(Request::get(&url)).send().await.ok()?;
     if !resp.ok() {
         return None;
     }
@@ -69,7 +75,12 @@ pub async fn upsert_llm_credential(body: &LlmCredentialUpsertBody) -> Option<Llm
     let base_owned = crate::chat::api_base_url();
     let base = base_owned.trim_end_matches('/');
     let url = format!("{base}/v1/llm/credentials");
-    let resp = Request::post(&url).json(body).ok()?.send().await.ok()?;
+    let resp = auth::with_auth(Request::post(&url))
+        .json(body)
+        .ok()?
+        .send()
+        .await
+        .ok()?;
     if !resp.ok() {
         return None;
     }
@@ -80,7 +91,7 @@ pub async fn delete_llm_credential(id: &str) -> Option<LlmConfigDto> {
     let base_owned = crate::chat::api_base_url();
     let base = base_owned.trim_end_matches('/');
     let url = format!("{base}/v1/llm/credentials/{id}");
-    let resp = Request::delete(&url).send().await.ok()?;
+    let resp = auth::with_auth(Request::delete(&url)).send().await.ok()?;
     if !resp.ok() {
         return None;
     }
@@ -91,7 +102,7 @@ pub async fn activate_llm_credential(id: &str) -> Option<LlmConfigDto> {
     let base_owned = crate::chat::api_base_url();
     let base = base_owned.trim_end_matches('/');
     let url = format!("{base}/v1/llm/credentials/{id}/activate");
-    let resp = Request::post(&url).send().await.ok()?;
+    let resp = auth::with_auth(Request::post(&url)).send().await.ok()?;
     if !resp.ok() {
         return None;
     }

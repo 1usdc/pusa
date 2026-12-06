@@ -18,10 +18,13 @@
 #   --with-watchtower        开启 5 分钟自动拉新镜像
 #   默认行为                 Docker 缺失自动装；有 .env 即升级，否则首次安装
 #   --no-openai              跳过 OPENAI_API_KEY 交互（用它自己的环境变量/后续手填）
+#   --local-image <tar>      离线镜像包（docker save 的 tar/tar.gz）：跳过 pull，直接 docker load
+#                            需与 --tag / --prefix 匹配，例如：
+#                            sudo bash pusa-install.sh --local-image ~/pusa-image.tar.gz --tag 1.1.8-abc123 --prefix uba9
 set -euo pipefail
 
 DIR="/opt/pusa"
-USERS="alice"
+USERS=""   # 默认走账号密码登录；仅在显式 --users 时生成兼容旧版的静态令牌
 TAG_ARG=""
 PORT_ARG=""
 PREFIX_ARG=""
@@ -29,6 +32,7 @@ PLATFORM=""
 UPGRADE=0
 WATCHTOWER=0
 SKIP_OPENAI=0
+LOCAL_IMAGE=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -42,7 +46,8 @@ while [[ $# -gt 0 ]]; do
     --upgrade|--install-docker) shift ;;
     --with-watchtower) WATCHTOWER=1; shift ;;
     --no-openai) SKIP_OPENAI=1; shift ;;
-    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+    --local-image) LOCAL_IMAGE="${2:?}"; shift 2 ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     *) echo "未知参数：$1（--help 查看用法）" >&2; exit 1 ;;
   esac
 done
@@ -116,8 +121,9 @@ PREFIX="${PREFIX_ARG:-uba9}"
 [[ "${PREFIX}" != "." && -n "${PREFIX}" ]] || PREFIX="uba9"
 
 if [[ ! -f .env ]]; then
-  info "生成账号令牌：${USERS}"
   TOKENS=""
+  [[ -n "${USERS}" ]] && info "兼容旧版：为 ${USERS} 生成静态令牌（新部署请用账号密码登录）"
+  if [[ -n "${USERS}" ]]; then
   IFS=',' read -ra LIST <<< "${USERS}"
   for u in "${LIST[@]}"; do
     u="$(echo "${u}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')"
@@ -129,6 +135,7 @@ if [[ ! -f .env ]]; then
     fi
     TOKENS="${TOKENS}${TOKENS:+,}${u}:${t}"
   done
+  fi
 
   OPENAI_KEY="${OPENAI_API_KEY:-}"
   if [[ -z "${OPENAI_KEY}" ]] && (( SKIP_OPENAI == 0 )) && [[ -t 0 ]]; then
@@ -137,7 +144,9 @@ if [[ ! -f .env ]]; then
 
   umask 077
   cat > .env <<EOF
-# Pusa 部署配置（含明文令牌，权限 600，不要提交到 git）
+# Pusa 部署配置（权限 600，不要提交到 git）
+# 账号密码存在 ${DIR}/data/users.json（自动生成 admin + 随机密码，权限 600）；
+# PUSA_USERS 仅为兼容旧版静态令牌，留空即可。
 PUSA_PLATFORM=${PLATFORM}
 IMAGE_TAG=${TAG}
 PUSA_PORT=${PORT}
@@ -176,8 +185,11 @@ services:
     container_name: pusa-server
     user: root
     environment:
-      BIND_ADDR: "0.0.0.0:8787"
+      BIND_ADDR: "0.0.0.0:8500"
       PUSA_DATA_DIR: /work/data
+      # 账号密码存 /work/data/users.json（首次启动自动生成 admin + 随机密码，600）
+      PUSA_ADMIN_PASSWORD: "${PUSA_ADMIN_PASSWORD:-}"
+      PUSA_SESSION_TTL_SECS: "${PUSA_SESSION_TTL_SECS:-86400}"
       PUSA_USERS: "${PUSA_USERS}"
       PUSA_DISABLED_TOOLS: "${PUSA_DISABLED_TOOLS:-exec_bash}"
       OPENAI_API_KEY: "${OPENAI_API_KEY}"
@@ -186,7 +198,7 @@ services:
       # 每员工一个 sqlite：./data/<user>/pusa.db
       - ./data:/work/data
       # 不挂 ./skills：技能已烤进镜像，挂一个空目录会把镜像内技能全部遮住。
-    # 单镜像：Caddy 监听 80，API 只在容器内 8787。
+    # 单镜像：Caddy 监听 80，API 只在容器内 8500。
     ports:
       - "${PUSA_PORT}:80"
     labels:
@@ -214,8 +226,19 @@ services:
     restart: unless-stopped
 YAML
 
-info "拉取镜像 ${PREFIX}/pusa-server:${TAG}"
-docker compose pull || die "拉取失败。私有仓库需要先 docker login；或确认该 tag 已推送"
+if [[ -n "${LOCAL_IMAGE}" ]]; then
+  [[ -f "${LOCAL_IMAGE}" ]] || die "找不到离线镜像包：${LOCAL_IMAGE}"
+  info "加载离线镜像 ${LOCAL_IMAGE}（不联网）"
+  case "${LOCAL_IMAGE}" in
+    *.gz) gunzip -c "${LOCAL_IMAGE}" | docker load ;;
+    *)    docker load -i "${LOCAL_IMAGE}" ;;
+  esac
+  docker image inspect "${PREFIX}/pusa-server:${TAG}" >/dev/null 2>&1 || die "镜像 tag 不匹配：包里没有 ${PREFIX}/pusa-server:${TAG}
+      用 docker images 看实际 tag，再传 --tag <实际tag> --prefix <实际命名空间>"
+else
+  info "拉取镜像 ${PREFIX}/pusa-server:${TAG}"
+  docker compose pull || die "拉取失败。私有仓库需要先 docker login；或确认该 tag 已推送"
+fi
 
 info "启动 / 重启"
 # 老版本是双容器；先删掉旧 web，避免它占用 ${PORT} 导致新容器起不来。
@@ -255,17 +278,23 @@ echo
 echo "————————————————————————————————————————"
 echo " Pusa 已就绪： http://${HOST_IP}:${PORT}"
 echo
-echo " 账号令牌（发给对应同事；只在这里显示，也可稍后看 ${DIR}/.env）："
-IFS=',' read -ra TS <<< "$(env_get PUSA_USERS)"
-for kv in "${TS[@]}"; do
-  [[ -n "${kv}" ]] || continue
-  printf '   %-8s http://%s:%s/?token=%s\n' "${kv%%:*}" "${HOST_IP}" "${PORT}" "${kv#*:}"
-done
+echo " 登录方式：打开上面的地址，用账号密码登录（默认管理员 admin）。"
+echo " 初始密码：服务端首次启动时随机生成，忘记后查看 ${DIR}/data/users.json（权限 600）。"
+echo " 如需新增用户：登录后在右上角「用户管理」里添加或重置密码。"
 echo
+if [[ -n "$(env_get PUSA_USERS)" ]]; then
+  echo " 兼容旧版静态令牌（不建议使用）："
+  IFS=',' read -ra TS <<< "$(env_get PUSA_USERS)"
+  for kv in "${TS[@]}"; do
+    [[ -n "${kv}" ]] || continue
+    printf '   %-8s http://%s:%s/?token=%s\n' "${kv%%:*}" "${HOST_IP}" "${PORT}" "${kv#*:}"
+  done
+  echo
+fi
 echo " 数据目录： ${DIR}/data/<用户名>/pusa.db"
-echo " 配置文件： ${DIR}/.env（600，含明文令牌）"
+echo " 配置文件： ${DIR}/.env（600）；用户账号：${DIR}/data/users.json（600）"
 echo " 日志：     docker logs -f pusa-server"
 echo " 状态：     docker compose -f ${DIR}/docker-compose.yml ps"
 echo "————————————————————————————————————————"
 echo
-echo "对外提供服务前请加 HTTPS 反代（令牌在 URL 里；容器内 Caddy 已对 SSE 关闭缓冲）。"
+echo "对外提供服务前请务必加 HTTPS 反代；容器内 Caddy 已对 SSE 关闭缓冲。"

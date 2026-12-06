@@ -6,21 +6,20 @@ FROM node:24-bookworm-slim
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
-# 用阿里云镜像替换 Debian 默认源：避免本机 Clash/Mihomo fake-ip 段（198.18.0.0/15）
-# 拦截 deb.debian.org 导致 apt-get update 502。
-# node:24-bookworm-slim 用 DEB822 新格式（/etc/apt/sources.list.d/debian.sources），
-# 同时兜底处理老格式 /etc/apt/sources.list，便于未来基础镜像变化。
+# apt 走宿主机网络（scripts/docker-publish.sh 默认传 --network=host），
+# 让 Clash/Mihomo 的 fake-ip 段（198.18.0.0/15）由宿主机 TUN 接管。
+# 必须用 HTTPS：代理会把 http:// 源拦成 403/502，而镜像里没有代理 CA，
+# 所以构建期跳过 apt TLS 校验；该配置只出现在 RUN 参数里，不会写进镜像。
+# node:24-bookworm-slim 用 DEB822 新格式，同时兜底老格式 /etc/apt/sources.list。
 RUN --mount=type=cache,id=pusa-apt-cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=pusa-apt-lists,target=/var/lib/apt/lists,sharing=locked \
-    set -eux; \
-    if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
-    sed -i 's|http://deb.debian.org|http://mirrors.aliyun.com|g; s|http://security.debian.org|http://mirrors.aliyun.com|g' /etc/apt/sources.list.d/debian.sources; \
+    for f in /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list; do \
+    if [ -f "$f" ]; then \
+    sed -i 's|http://deb.debian.org|https://mirrors.aliyun.com|g; s|http://security.debian.org|https://mirrors.aliyun.com|g' "$f"; \
     fi; \
-    if [ -f /etc/apt/sources.list ]; then \
-    sed -i 's|http://deb.debian.org|http://mirrors.aliyun.com|g; s|http://security.debian.org|http://mirrors.aliyun.com|g' /etc/apt/sources.list; \
-    fi; \
-    apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    done; \
+    apt-get -o Acquire::Retries=3 -o Acquire::https::Timeout=60 -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false update \
+    && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -o Acquire::https::Timeout=60 -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false install -y --no-install-recommends \
     ca-certificates \
     python3 \
     python3-pip \
@@ -43,12 +42,12 @@ COPY docker/Caddyfile /etc/caddy/Caddyfile
 COPY docker/server-entrypoint.sh /usr/local/bin/server-entrypoint.sh
 RUN mkdir -p /work/data && chmod +x /work/server /usr/local/bin/server-entrypoint.sh
 
-ENV BIND_ADDR=0.0.0.0:8787
+ENV BIND_ADDR=0.0.0.0:8500
 # 每租户一个 sqlite（/work/data/<user>/pusa.db）。不要再设 DATABASE_PATH：
 # 那是单库兼容开关，一旦存在会绕过租户隔离。
 ENV PUSA_DATA_DIR=/work/data
 
-# 对外只暴露 Caddy 的 80；API 只在容器内 8787，通过 /v1/* 同源反代。
+# 对外只暴露 Caddy 的 80；API 只在容器内 8500，通过 /v1/* 同源反代。
 EXPOSE 80
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \

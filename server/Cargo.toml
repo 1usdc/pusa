@@ -6,6 +6,9 @@ description = "Thin HTTP + SSE API for claw-rs Web"
 
 [dependencies]
 anyhow = "1"
+argon2 = "0.5"
+rand = "0.8"
+hex = "0.4"
 protocol = { path = "../protocol" }
 shared = { path = "../shared" }
 axum = "0.7"

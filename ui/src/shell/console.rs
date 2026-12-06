@@ -3683,6 +3683,8 @@ fn WebShellTitlebar(
 ) -> Element {
     let ctx = use_context::<crate::web::ShellChromeCtx>();
     let mut show_settings_modal = ctx.show_settings_modal;
+    let mut show_admin = ctx.show_admin;
+    let me = ctx.me;
     let sidebar_switch_on = show_sidebar() && !sidebar_shutting_down();
     let chat_switch_on = show_chat();
     let center_switch_on = show_center();
@@ -3818,6 +3820,31 @@ fn WebShellTitlebar(
                                 Icon { icon: BsLayoutSidebarInsetReverse, width: 14, height: 14, fill: "currentColor", class: WEB_TITLEBAR_ICON }
                             }
                         }
+                    }
+                    if me().as_ref().is_some_and(|m| m.is_admin) {
+                        button {
+                            r#type: "button",
+                            class: WEB_TITLEBAR_BTN,
+                            title: "用户管理",
+                            aria_label: "用户管理",
+                            onclick: move |_| show_admin.set(true),
+                            Icon { icon: LdShieldCheck, width: 16, height: 16, fill: "currentColor", class: WEB_TITLEBAR_ICON }
+                        }
+                    }
+                    button {
+                        r#type: "button",
+                        class: WEB_TITLEBAR_BTN,
+                        title: "退出登录",
+                        aria_label: "退出登录",
+                        onclick: move |_| {
+                            spawn(async move {
+                                crate::web::auth::logout().await;
+                                if let Some(w) = web_sys::window() {
+                                    let _ = w.location().reload();
+                                }
+                            });
+                        },
+                        Icon { icon: LdX, width: 16, height: 16, fill: "currentColor", class: WEB_TITLEBAR_ICON }
                     }
                     button {
                         r#type: "button",

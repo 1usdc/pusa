@@ -280,9 +280,6 @@ shared: [
     {t:"fn",n:"call_json / call_json_opt / call_unit / call_stream",d:"C ABI 调用封装，simd-json 加速序列化；call_stream 用 C 回调 trampoline"},
     {t:"fn",n:"spawn_scheduler / start_event_pump / project_root / enriched_path",d:"策略调度、事件回调、项目根与增强 PATH"},
   ]},
-  {n:"shared/src/db.rs",k:"file",l:21,d:"AuthAccount 的 JSON FFI 镜像（钱包地址、链 ID、token 等），真实实现在 pusa-core。",s:[
-    {t:"struct",n:"AuthAccount",d:"认证账户 DTO 镜像，含别名兼容字段"},
-  ]},
 ],
 
 core: [
@@ -333,7 +330,6 @@ core: [
     {t:"table",n:"agent_roles",d:"角色：name、system_prompt、is_active"},
     {t:"table",n:"strategies",d:"策略定义：role_id、view、exchange、prompt、frequency_seconds、status、last/next_run_at、llm_model"},
     {t:"table",n:"strategy_runs",d:"策略执行历史：status、起止时间、error、summary"},
-    {t:"table",n:"auth_account",d:"钱包本地账户缓存：地址、阿里云实例/IP、access/refresh token 及过期"},
   ]},
 
   {n:"pusa-core/src/agent/",k:"dir",d:"Agent 工具循环主引擎——全库最复杂的模块（mod.rs 约 2536 行）：提示词拼装、流式推理、工具并行/串行调度、子任务、幂等与取消。",c:[
@@ -362,7 +358,7 @@ core: [
       {t:"fn",n:"start_agent_step / complete_agent_step / batch_complete_agent_tool_calls",d:"步骤与工具调用的计时/token 观测落库"},
       {t:"fn",n:"list/create/update/delete_strategy · claim_strategy_run_lock",d:"策略与策略运行锁"},
       {t:"fn",n:"get_or_create_credential_master_key_b64",d:"交易所凭证主密钥管理"},
-      {t:"fn",n:"migrate_auth_account_v2 等 7 个迁移",d:"旧库在线升级：auth/strategies/roles/run_state_machine 等"},
+      {t:"fn",n:"migrate_strategies_schema 等 5 个迁移",d:"旧库在线升级：strategies/roles/role_scoped_settings/steps_metrics/run_state_machine"},
     ]},
     {n:"core/llm.rs",k:"file",l:1155,d:"LLM 统一网关：按厂商分发流式/非流式请求，解析 OpenAI SSE（reasoning、分片 tool_calls、UTF-8 跨块）与 Anthropic Messages。",s:[
       {t:"fn",n:"stream_chat_with_tools(...)",d:"先 sanitize 消息，再按厂商分发 OpenAI / Anthropic 流式请求"},
@@ -418,7 +414,7 @@ core: [
   {n:"pusa-core/src/tools/",k:"dir",d:"Agent 可调用的工具集：文件读写、ripgrep 搜索、终端快照、技能依赖、语义索引检索。",c:[
     {n:"tools/mod.rs",k:"file",l:569,d:"工具注册表与统一分发：生成 12 个工具 schema，按名称分发到各实现。",s:[
       {t:"fn",n:"openai_tool_schemas[_for_mode](...)",d:"生成 12 个工具 schema：Read/Write/Edit/Grep/Glob/semantic_search/exec_bash/search_skills/search_market_skills/install_skill/read_terminal_error/spawn_subagent"},
-      {t:"fn",n:"dispatch_tool_call[_with_terminal](...)",d:"统一分发：终端报错/语义搜索/shell/技能类；spawn_subagent 禁止普通分发"},
+      {t:"fn",n:"dispatch_tool_call_with_terminal(...)",d:"统一分发：终端报错/语义搜索/shell/技能类；spawn_subagent 禁止普通分发"},
     ]},
     {n:"tools/file.rs",k:"file",l:729,d:"Claude Code 风格文件工具与受限 shell：带行号读取、整文件写入、精准替换、危险命令拦截。",s:[
       {t:"fn",n:"read / write / edit",d:"带行号读取、整文件写入、精准替换，路径限制在项目/skills 目录内"},
@@ -527,7 +523,7 @@ ui: [
   {n:"ui/src/chat/",k:"dir",d:"对话与传输门面：facade 用 #[cfg] 三分支抹平 Web（HTTP+SSE）与 Desktop（进程内）差异。",c:[
     {n:"chat/facade.rs",k:"file",l:632,d:"★ 通信分流核心：同名函数三个 cfg 分支——wasm 走 transport_wasm（HTTP+SSE）；native 直调 desktop::agent::runtime_ctx（进程内）；第三分支空兜底。",s:[
       {t:"fn",n:"run_chat_turn<F>",d:"wasm 传 AbortSignal → post_chat_stream；native 传 Arc<ChatAbort> → desktop_chat_stream"},
-      {t:"fn",n:"api_base_url()（wasm）",d:"localStorage → same-origin mount_prefix → CLAW_SERVER_URL → :8787 回退"},
+      {t:"fn",n:"api_base_url()（wasm）",d:"localStorage → same-origin mount_prefix → CLAW_SERVER_URL → :8500 回退"},
       {t:"fn",n:"list_chat_models_from_v1_base / probe_v1_models_endpoint",d:"模型列表探测，wasm 用 gloo_net、native 用 reqwest"},
       {t:"fn",n:"list_conversations / create_conversation / load_roles 等",d:"对话/技能/角色族均为三分支同名实现"},
     ]},
@@ -637,7 +633,7 @@ entries: [
     {t:"fn",n:"load_window_icon_pixels()",d:"解码 app-icon.png 为 RGBA 供 tao 复用"},
     {t:"fn",n:"set_macos_dock_icon()",d:"objc2 AppKit 设置 NSApplication 图标与 Dock tile"},
   ]},
-  {n:"server/src/main.rs",k:"file",l:978,d:"Axum HTTP + SSE 服务：RuntimeContext + 策略调度线程 + 约 40 条路由，默认监听 127.0.0.1:8787。",s:[
+  {n:"server/src/main.rs",k:"file",l:978,d:"Axum HTTP + SSE 服务：RuntimeContext + 策略调度线程 + 约 40 条路由，默认监听 127.0.0.1:8500。",s:[
     {t:"fn",n:"main()",d:"初始化 tracing → 读 DATABASE_PATH/OPENAI_API_KEY → RuntimeContext::open → 启动策略调度 → CORS → Router → axum::serve"},
     {t:"fn",n:"chat_stream()",d:"SSE：临时凭证注入 → 双层 spawn 调 run_chat_turn_with_client_headers → SseFrame 转 Event(id=seq,data) 推流"},
     {t:"fn",n:"strategy_events_sse()",d:"broadcast 转 SSE，Lagged 时注入 Resync 事件让客户端全量拉取"},
@@ -683,7 +679,7 @@ scripts: [
     {n:"scripts/release-mac.sh · release-windows.ps1",k:"file",d:"发版：检测 Velopack 产物走 vpk upload --merge，否则 gh release upload。"},
     {n:"scripts/db-clear.sh",k:"file",d:"清空 data/（需先停服务）。"},
   ]},
-  {n:"docker/",k:"config",d:"Dockerfile.server（node+uv/python，BIND_ADDR=0.0.0.0:8787）、Dockerfile.web（nginx 反代 /v1 同源）、docker-compose.yml（server/web/watchtower 三服务）。"},
+  {n:"docker/",k:"config",d:"Dockerfile.server（node+uv/python，BIND_ADDR=0.0.0.0:8500）、Dockerfile.web（nginx 反代 /v1 同源）、docker-compose.yml（server/web/watchtower 三服务）。"},
 ],
 
 flow: [

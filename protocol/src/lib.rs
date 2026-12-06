@@ -1085,6 +1085,108 @@ pub struct LiveAssetTradeHistoryDto {
     pub updated_at: i64,
 }
 
+// ============ 账号密码登录与用户管理 ============
+
+/// 用户角色。只有 `Admin` 能访问 `/v1/admin/*`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UserRole {
+    #[default]
+    User,
+    Admin,
+}
+
+impl UserRole {
+    pub const fn is_admin(self) -> bool {
+        matches!(self, Self::Admin)
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Admin => "admin",
+        }
+    }
+}
+
+/// 登录请求。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginRequest {
+    pub username: String,
+    pub password: String,
+}
+
+/// 登录成功响应。用 `Authorization: Bearer <token>` 携带。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginResponse {
+    pub token: String,
+    pub username: String,
+    pub role: UserRole,
+    pub expires_at: i64,
+}
+
+/// 用户列表项，绝不包含密码。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserDto {
+    pub username: String,
+    pub role: UserRole,
+    pub enabled: bool,
+    pub created_at: i64,
+}
+
+/// 创建用户请求。密码留空时服务端生成随机密码，只在创建响应里返回一次。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserCreateRequest {
+    pub username: String,
+    #[serde(default)]
+    pub role: UserRole,
+    #[serde(default)]
+    pub password: Option<String>,
+}
+
+/// 创建用户响应。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserCreateResponse {
+    pub user: UserDto,
+    /// 明文密码，仅此一次通过 API 返回；服务器配置文件里始终可查。
+    pub generated_password: String,
+}
+
+/// 重置密码请求。密码留空时生成随机密码。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangePasswordRequest {
+    #[serde(default)]
+    pub password: Option<String>,
+}
+
+/// 重置密码响应。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangePasswordResponse {
+    pub generated_password: String,
+}
+
+/// 用户列表响应。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserListResponse {
+    pub users: Vec<UserDto>,
+}
+
+/// `GET /v1/me` 响应；保留 `user` 字段兼容旧前端。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeResponse {
+    pub user: String,
+    pub role: UserRole,
+    pub is_admin: bool,
+}
+
+/// 统一错误响应体。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApiErrorBody {
+    pub error: String,
+    #[serde(default)]
+    pub retry_after: Option<u64>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1227,6 +1329,8 @@ mod tests {
             mode: ChatTurnMode::Ask,
             disable_tools: true,
             terminal_scrollback: None,
+            disabled_tools: None,
+            client_turn_id: None,
         };
         let json = serde_json::to_string(&req).unwrap();
         assert!(json.contains("\"mode\":\"ask\""));

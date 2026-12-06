@@ -1,8 +1,7 @@
-//! Web 端访问令牌：服务器版用「一人一令牌」做薄认证 + 租户定位。
+//! Web 端会话令牌与登录 API。
 //!
-//! 取法优先级：
-//! 1. URL `?token=xxx`：首次进站时写入 localStorage 并从地址栏抹掉，方便发一次性链接；
-//! 2. `localStorage.pusa_auth_token`：之后每次请求都带 `Authorization: Bearer`。
+//! 正常入口是账号密码登录，成功后把会话令牌写入 `localStorage.pusa_auth_token`；
+//! 旧版一次性链接 `?token=xxx` 仍然兼容。所有请求统一经 [`with_auth`] 携带 Bearer。
 //!
 //! 桌面端（非 wasm）恒为 `None`：进程内直连 core，不需要经过 HTTP 认证。
 
@@ -63,3 +62,206 @@ pub fn token_clear() {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn token_clear() {}
+
+/// 给发往 pusa server 的请求挂上 Bearer 令牌。
+///
+/// 服务端除 `/health` 与 `/v1/auth/login` 外的所有 `/v1/*` 路由都要求令牌；
+/// 任何新增的 web 请求都应经过这里，避免漏带导致 401。
+#[cfg(target_arch = "wasm32")]
+pub fn with_auth(
+    builder: gloo_net::http::RequestBuilder,
+) -> gloo_net::http::RequestBuilder {
+    match token_get() {
+        Some(tok) => builder.header("Authorization", &format!("Bearer {}", tok)),
+        None => builder,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn with_auth(
+    builder: gloo_net::http::RequestBuilder,
+) -> gloo_net::http::RequestBuilder {
+    builder
+}
+
+// ============ 登录、会话与用户管理 API（仅 WASM） ============
+
+#[cfg(target_arch = "wasm32")]
+const TOKEN_KEY: &str = "pusa_auth_token";
+
+/// 登录成功后保存会话令牌。
+#[cfg(target_arch = "wasm32")]
+pub fn session_store(token: &str) {
+    if let Some(w) = web_sys::window() {
+        if let Ok(Some(storage)) = w.local_storage() {
+            let _ = storage.set_item(TOKEN_KEY, token.trim());
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn api_url(path: &str) -> String {
+    let base = crate::chat::api_base_url();
+    format!("{}/{}", base.trim_end_matches('/'), path.trim_start_matches('/'))
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn error_message(resp: gloo_net::http::Response) -> String {
+    match resp.json::<protocol::ApiErrorBody>().await {
+        Ok(body) => match body.error.as_str() {
+            "invalid_credentials" => "账号或密码错误".to_string(),
+            "missing bearer token" => "登录已过期，请重新登录".to_string(),
+            "too_many_attempts" => format!(
+                "尝试次数过多，请 {} 秒后重试",
+                body.retry_after.unwrap_or(900)
+            ),
+            "forbidden" => "需要管理员权限".to_string(),
+            "user_exists" => "用户名已存在".to_string(),
+            "user_not_found" => "用户不存在".to_string(),
+            "last_admin" => "不能删除或禁用最后一个管理员".to_string(),
+            "invalid_username" => "用户名只能包含小写字母、数字、- 和 _".to_string(),
+            "password_too_short" => "密码至少需要 12 个字符".to_string(),
+            "password_too_long" => "密码过长".to_string(),
+            other => format!("请求失败：{other}"),
+        },
+        Err(_) => format!("请求失败（HTTP {}）", resp.status()),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub async fn login(username: &str, password: &str) -> Result<protocol::LoginResponse, String> {
+    let url = api_url("/v1/auth/login");
+    let resp = gloo_net::http::Request::post(&url)
+        .json(&protocol::LoginRequest {
+            username: username.to_string(),
+            password: password.to_string(),
+        })
+        .map_err(|e| format!("无法构造登录请求：{e}"))?
+        .send()
+        .await
+        .map_err(|e| format!("无法连接服务器：{e}"))?;
+    if !resp.ok() {
+        return Err(error_message(resp).await);
+    }
+    let body: protocol::LoginResponse = resp
+        .json()
+        .await
+        .map_err(|e| format!("解析登录响应失败：{e}"))?;
+    session_store(&body.token);
+    Ok(body)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub async fn logout() {
+    let url = api_url("/v1/auth/logout");
+    let builder = with_auth(gloo_net::http::Request::post(&url));
+    let _ = builder.send().await;
+    token_clear();
+}
+
+/// 读取当前登录态；令牌失效时顺手清掉本地残留。
+#[cfg(target_arch = "wasm32")]
+pub async fn fetch_me() -> Option<protocol::MeResponse> {
+    if token_get().is_none() {
+        return None;
+    }
+    let url = api_url("/v1/me");
+    let resp = with_auth(gloo_net::http::Request::get(&url)).send().await.ok()?;
+    if resp.status() == 401 {
+        token_clear();
+        return None;
+    }
+    if !resp.ok() {
+        return None;
+    }
+    resp.json::<protocol::MeResponse>().await.ok()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub async fn fetch_users() -> Result<protocol::UserListResponse, String> {
+    let url = api_url("/v1/admin/users");
+    let resp = with_auth(gloo_net::http::Request::get(&url))
+        .send()
+        .await
+        .map_err(|e| format!("无法连接服务器：{e}"))?;
+    if !resp.ok() {
+        return Err(error_message(resp).await);
+    }
+    resp.json::<protocol::UserListResponse>()
+        .await
+        .map_err(|e| format!("解析用户列表失败：{e}"))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub async fn create_user(
+    username: &str,
+    role: protocol::UserRole,
+    password: Option<String>,
+) -> Result<protocol::UserCreateResponse, String> {
+    let url = api_url("/v1/admin/users");
+    let resp = with_auth(gloo_net::http::Request::post(&url))
+        .json(&protocol::UserCreateRequest {
+            username: username.to_string(),
+            role,
+            password,
+        })
+        .map_err(|e| format!("无法构造请求：{e}"))?
+        .send()
+        .await
+        .map_err(|e| format!("无法连接服务器：{e}"))?;
+    if !resp.ok() {
+        return Err(error_message(resp).await);
+    }
+    resp.json::<protocol::UserCreateResponse>()
+        .await
+        .map_err(|e| format!("解析响应失败：{e}"))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub async fn delete_user(username: &str) -> Result<(), String> {
+    let url = api_url(&format!("/v1/admin/users/{username}"));
+    let resp = with_auth(gloo_net::http::Request::delete(&url))
+        .send()
+        .await
+        .map_err(|e| format!("无法连接服务器：{e}"))?;
+    if resp.ok() {
+        Ok(())
+    } else {
+        Err(error_message(resp).await)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub async fn reset_password(username: &str) -> Result<String, String> {
+    let url = api_url(&format!("/v1/admin/users/{username}/password"));
+    let resp = with_auth(gloo_net::http::Request::put(&url))
+        .json(&protocol::ChangePasswordRequest { password: None })
+        .map_err(|e| format!("无法构造请求：{e}"))?
+        .send()
+        .await
+        .map_err(|e| format!("无法连接服务器：{e}"))?;
+    if !resp.ok() {
+        return Err(error_message(resp).await);
+    }
+    let body: protocol::ChangePasswordResponse = resp
+        .json()
+        .await
+        .map_err(|e| format!("解析响应失败：{e}"))?;
+    Ok(body.generated_password)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub async fn set_enabled(username: &str, enabled: bool) -> Result<(), String> {
+    let url = api_url(&format!("/v1/admin/users/{username}/enabled"));
+    let resp = with_auth(gloo_net::http::Request::put(&url))
+        .json(&serde_json::json!({ "enabled": enabled }))
+        .map_err(|e| format!("无法构造请求：{e}"))?
+        .send()
+        .await
+        .map_err(|e| format!("无法连接服务器：{e}"))?;
+    if resp.ok() {
+        Ok(())
+    } else {
+        Err(error_message(resp).await)
+    }
+}

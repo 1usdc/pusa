@@ -1,8 +1,10 @@
 //! claw-rs HTTP API：Web 端通过此进程调用 [`shared::RuntimeContext`]。
 #![forbid(unsafe_code)]
 
-use axum::extract::{Extension, Path, Query, Request, State};
-use axum::http::HeaderMap;
+mod auth;
+
+use axum::extract::{ConnectInfo, Extension, Path, Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue};
 use axum::http::Method;
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -11,16 +13,19 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, post, put};
 use tower_http::services::{ServeDir, ServeFile};
 use axum::{Json, Router};
+use auth::{SessionStore, UserStore};
 use protocol::{
-    AboutInfoDto, ActiveAgentRunDto, AgentRunDetailDto, ChatTurnRequest, ConversationEventDto,
-    ConversationSummaryDto,
+    AboutInfoDto, ActiveAgentRunDto, AgentRunDetailDto, ChangePasswordRequest,
+    ChangePasswordResponse, ChatTurnRequest, ConversationEventDto, ConversationSummaryDto,
     ConversationTitleBody, CredentialStatusDto, CredentialUpsertRequest, EquippedSkillsDto,
     InstalledSkillsResponse, LiveAssetTradeHistoryDto, LiveAssetsDashboardDto, LlmConfigDto,
-    LlmConfigUpsertBody, LlmCredentialUpsertBody, LlmStatusBody, PersonaBody, PersonaPolishRequest,
-    PersonaPolishResponse, RoleCreateRequest, RoleDto, RoleUpdateRequest, ServerIpDto,
-    SkillEquipToggleRequest, SkillInstallRequest, SkillInstallResponse, SkillMarketQuery,
-    SkillMarketResponse, SseEvent, SseFrame, StoredChatMessageDto, StrategyCreateRequest, StrategyDto,
-    StrategyEvent, StrategyRunDto, StrategySemanticParseRequest, StrategyUpdateRequest,
+    LlmConfigUpsertBody, LlmCredentialUpsertBody, LlmStatusBody, LoginRequest, LoginResponse,
+    MeResponse, PersonaBody, PersonaPolishRequest, PersonaPolishResponse, RoleCreateRequest, RoleDto,
+    RoleUpdateRequest, ServerIpDto, SkillEquipToggleRequest, SkillInstallRequest,
+    SkillInstallResponse, SkillMarketQuery, SkillMarketResponse, SseEvent, SseFrame,
+    StoredChatMessageDto, StrategyCreateRequest, StrategyDto, StrategyEvent, StrategyRunDto,
+    StrategySemanticParseRequest, StrategyUpdateRequest, UserCreateRequest, UserCreateResponse,
+    UserListResponse, UserRole,
 };
 use serde::Deserialize;
 use shared::{RuntimeContext, ERR_MODEL_REQUIRED};
@@ -47,8 +52,13 @@ struct AppState {
 struct TenantHub {
     root: PathBuf,
     openai: Option<String>,
-    /// 令牌 → 用户。为空表示未启用认证（仅限本机/内网开发）。
+    /// 兼容旧部署的静态令牌 → 用户（`PUSA_USERS`）。
     tokens: HashMap<String, String>,
+    /// 账号密码用户与会话。
+    users: UserStore,
+    sessions: SessionStore,
+    /// 仅供本机开发：关闭全部认证。生产环境切勿开启。
+    auth_disabled: bool,
     /// 兼容旧部署：显式设置 `DATABASE_PATH` 时所有人共用一个库。
     legacy_db: Option<PathBuf>,
     tenants: StdMutex<HashMap<String, RuntimeContext>>,
@@ -87,7 +97,13 @@ impl TenantHub {
 #[derive(Clone)]
 struct UserCtx {
     user: String,
+    role: UserRole,
     ctx: RuntimeContext,
+}
+
+#[derive(Debug, Deserialize)]
+struct EnabledBody {
+    enabled: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -156,7 +172,7 @@ async fn main() -> anyhow::Result<()> {
         warn!(db = %p.display(), "DATABASE_PATH 已设置：所有用户共用一个库，租户隔离失效");
     }
 
-    // `PUSA_USERS="alice:tokenA,bob:tokenB"`；留空=不鉴权（仅本机开发）。
+    // 兼容旧部署的静态令牌（`PUSA_USERS`）；新部署请用账号密码登录。
     let tokens: HashMap<String, String> = std::env::var("PUSA_USERS")
         .unwrap_or_default()
         .split(',')
@@ -170,15 +186,38 @@ async fn main() -> anyhow::Result<()> {
             Some((tok.to_string(), user))
         })
         .collect();
-    if tokens.is_empty() {
-        warn!("未配置 PUSA_USERS：认证已关闭，任何人可访问全部租户数据");
+
+    let auth_disabled = std::env::var("PUSA_AUTH_DISABLED")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    if auth_disabled {
+        warn!("PUSA_AUTH_DISABLED 已开启：所有接口免鉴权，仅限本机开发！");
     }
+
+    // 用户配置与会话：首次启动自动生成 admin + 随机密码写入 0600 文件。
+    let users_path = PathBuf::from(
+        std::env::var("PUSA_USERS_FILE")
+            .unwrap_or_else(|_| data_root.join("users.json").to_string_lossy().into_owned()),
+    );
+    let bootstrap_password = std::env::var("PUSA_ADMIN_PASSWORD")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    let users = UserStore::load(users_path, bootstrap_password.as_deref())?;
+    let ttl_secs = std::env::var("PUSA_SESSION_TTL_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(auth::DEFAULT_SESSION_TTL_SECS);
+    let sessions = SessionStore::new(ttl_secs);
 
     let state = AppState {
         hub: Arc::new(TenantHub {
             root: data_root.clone(),
             openai: openai.clone(),
             tokens,
+            users,
+            sessions,
+            auth_disabled,
             legacy_db,
             tenants: StdMutex::new(HashMap::new()),
             scheduled: StdMutex::new(HashSet::new()),
@@ -209,8 +248,20 @@ async fn main() -> anyhow::Result<()> {
 
     let app = Router::new()
         .route("/health", get(health))
+        .route("/v1/auth/login", post(auth_login))
+        .route("/v1/auth/logout", post(auth_logout))
         .route("/v1/about", get(about_info))
         .route("/v1/me", get(me))
+        .route("/v1/admin/users", get(admin_users_list).post(admin_user_create))
+        .route("/v1/admin/users/:username", delete(admin_user_delete))
+        .route(
+            "/v1/admin/users/:username/password",
+            put(admin_user_password),
+        )
+        .route(
+            "/v1/admin/users/:username/enabled",
+            put(admin_user_enabled),
+        )
         .route("/v1/llm/status", get(llm_status))
         .route("/v1/llm/config", get(llm_config_get).put(llm_config_put))
         .route("/v1/llm/credentials", post(llm_credential_upsert))
@@ -292,11 +343,13 @@ async fn main() -> anyhow::Result<()> {
         .route("/v1/strategies/events", get(strategy_events_sse))
         // `/v1` 下未命中的路径必须回 JSON 404，不能被下面的 SPA 回退吞成 index.html。
         .route("/v1/*rest", any(api_not_found))
+        // 安全头必须在最外层（最后 layer）：这样鉴权中间件自己返回的 401 也会带上。
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,
         ))
         .layer(cors)
+        .layer(middleware::from_fn(security_headers))
         .with_state(state);
 
     // 静态托管：`PUSA_WEB_DIR`（默认 `./web`）放 dx build 产出的 wasm 站点。
@@ -316,11 +369,15 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let addr: SocketAddr = std::env::var("BIND_ADDR")
-        .unwrap_or_else(|_| "127.0.0.1:8787".into())
+        .unwrap_or_else(|_| "127.0.0.1:8500".into())
         .parse()?;
     info!("listening on http://{}", addr);
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, app.into_make_service()).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 
@@ -328,10 +385,183 @@ async fn health() -> &'static str {
     "ok"
 }
 
-/// `/v1/*` 未命中：必须是 JSON，避免前端把 HTML 当 SSE 解析后报一堆解析错。
-/// GET `/v1/me`：回显中间件解析出的身份，用来确认令牌落在哪个租户。
-async fn me(Extension(user): Extension<UserCtx>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "user": user.user }))
+/// GET `/v1/me`：回显中间件解析出的身份，前端用它判断登录态与是否管理员。
+async fn me(Extension(user): Extension<UserCtx>) -> Json<MeResponse> {
+    Json(MeResponse {
+        user: user.user,
+        role: user.role,
+        is_admin: user.role.is_admin(),
+    })
+}
+
+fn api_error(status: StatusCode, code: &str) -> (StatusCode, Json<serde_json::Value>) {
+    (
+        status,
+        Json(serde_json::json!({ "error": code })),
+    )
+}
+
+fn bearer_from_headers(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// POST `/v1/auth/login`：校验账号密码，签发 24h 会话令牌。
+/// 同一 IP 或「IP + 账号」连续失败 5 次后锁定 15 分钟。
+async fn auth_login(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Json(body): Json<LoginRequest>,
+) -> Result<Json<LoginResponse>, (StatusCode, Json<serde_json::Value>)> {
+    let username = auth::normalize_username(&body.username)
+        .map_err(|_| api_error(StatusCode::BAD_REQUEST, "invalid_credentials"))?;
+    let ip = peer.ip().to_string();
+
+    let retry_after = state.hub.sessions.lockout_remaining(&ip, &username);
+    if retry_after > 0 {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({ "error": "too_many_attempts", "retry_after": retry_after })),
+        ));
+    }
+
+    let Some(user) = state.hub.users.authenticate(&username, &body.password) else {
+        state.hub.sessions.record_failure(&ip, &username);
+        // 不区分「用户不存在」与「密码错误」，避免账号枚举。
+        return Err(api_error(
+            StatusCode::UNAUTHORIZED,
+            "invalid_credentials",
+        ));
+    };
+
+    state.hub.sessions.clear_failures(&ip, &username);
+    let (token, session) = state.hub.sessions.issue(&user.username, user.role);
+    Ok(Json(LoginResponse {
+        token,
+        username: session.username,
+        role: session.role,
+        expires_at: session.expires_at,
+    }))
+}
+
+/// POST `/v1/auth/logout`：撤销当前会话令牌。
+async fn auth_logout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Json<serde_json::Value> {
+    if let Some(token) = bearer_from_headers(&headers) {
+        state.hub.sessions.revoke(&token);
+    }
+    Json(serde_json::json!({ "ok": true }))
+}
+
+fn require_admin(user: &UserCtx) -> Result<(), Response> {
+    if user.role.is_admin() {
+        Ok(())
+    } else {
+        Err(api_error(StatusCode::FORBIDDEN, "forbidden").into_response())
+    }
+}
+
+fn admin_error(err: anyhow::Error) -> Response {
+    let code = err.to_string();
+    let status = match code.as_str() {
+        "user_exists" => StatusCode::CONFLICT,
+        "user_not_found" => StatusCode::NOT_FOUND,
+        "invalid_username" | "password_too_short" | "password_too_long" => {
+            StatusCode::BAD_REQUEST
+        }
+        "last_admin" => StatusCode::CONFLICT,
+        _ => {
+            warn!(error = %code, "user management failed");
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error").into_response();
+        }
+    };
+    api_error(status, &code).into_response()
+}
+
+async fn admin_users_list(
+    State(state): State<AppState>,
+    Extension(user): Extension<UserCtx>,
+) -> Result<Json<UserListResponse>, Response> {
+    require_admin(&user)?;
+    Ok(Json(UserListResponse {
+        users: state.hub.users.list(),
+    }))
+}
+
+async fn admin_user_create(
+    State(state): State<AppState>,
+    Extension(user): Extension<UserCtx>,
+    Json(body): Json<UserCreateRequest>,
+) -> Result<Json<UserCreateResponse>, Response> {
+    require_admin(&user)?;
+    let password = body.password.filter(|p| !p.trim().is_empty());
+    let (dto, generated) = state
+        .hub
+        .users
+        .create(&body.username, body.role, password)
+        .map_err(admin_error)?;
+    info!(admin = %user.user, username = %dto.username, "user created");
+    Ok(Json(UserCreateResponse {
+        user: dto,
+        generated_password: generated,
+    }))
+}
+
+async fn admin_user_delete(
+    State(state): State<AppState>,
+    Extension(user): Extension<UserCtx>,
+    Path(username): Path<String>,
+) -> Result<Json<serde_json::Value>, Response> {
+    require_admin(&user)?;
+    state.hub.users.delete(&username).map_err(admin_error)?;
+    state.hub.sessions.revoke_user(&username);
+    info!(admin = %user.user, username = %username, "user deleted");
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn admin_user_password(
+    State(state): State<AppState>,
+    Extension(user): Extension<UserCtx>,
+    Path(username): Path<String>,
+    Json(body): Json<ChangePasswordRequest>,
+) -> Result<Json<ChangePasswordResponse>, Response> {
+    require_admin(&user)?;
+    let password = body.password.filter(|p| !p.trim().is_empty());
+    let generated = state
+        .hub
+        .users
+        .set_password(&username, password)
+        .map_err(admin_error)?;
+    state.hub.sessions.revoke_user(&username);
+    info!(admin = %user.user, username = %username, "user password reset");
+    Ok(Json(ChangePasswordResponse {
+        generated_password: generated,
+    }))
+}
+
+async fn admin_user_enabled(
+    State(state): State<AppState>,
+    Extension(user): Extension<UserCtx>,
+    Path(username): Path<String>,
+    Json(body): Json<EnabledBody>,
+) -> Result<Json<serde_json::Value>, Response> {
+    require_admin(&user)?;
+    state
+        .hub
+        .users
+        .set_enabled(&username, body.enabled)
+        .map_err(admin_error)?;
+    if !body.enabled {
+        state.hub.sessions.revoke_user(&username);
+    }
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 async fn api_not_found() -> impl IntoResponse {
@@ -356,83 +586,109 @@ fn sanitize_user(raw: &str) -> Option<String> {
     Some(u)
 }
 
-/// 从请求里解析身份：`Authorization: Bearer <token>`（Web 端主路径）、
-/// `?token=`（方便发一次性链接），未配置令牌时退回 `X-User-Id`。
-fn resolve_user(hub: &TenantHub, req: &Request) -> Result<String, &'static str> {
-    let header_token = req
-        .headers()
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-
-    let query_token = req.uri().query().and_then(|q| {
-        q.split('&')
-            .find_map(|kv| kv.strip_prefix("token="))
-            .map(|v| v.trim())
-            .filter(|s| !s.is_empty())
+/// 从请求里解析身份：优先会话令牌，其次兼容 `PUSA_USERS` 静态令牌与 `?token=`。
+fn resolve_user(hub: &TenantHub, req: &Request) -> Result<(String, UserRole), &'static str> {
+    let token = bearer_from_headers(req.headers()).or_else(|| {
+        req.uri().query().and_then(|q| {
+            q.split('&')
+                .find_map(|kv| kv.strip_prefix("token="))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
     });
 
-    let token = header_token.or(query_token);
-
-    if hub.tokens.is_empty() {
-        // 未开认证：允许显式指定身份（便于内网试用），否则落到 default。
+    if hub.auth_disabled {
         let explicit = req
             .headers()
             .get("x-user-id")
             .and_then(|v| v.to_str().ok())
             .and_then(sanitize_user);
-        return Ok(explicit.unwrap_or_else(|| "default".to_string()));
+        return Ok((
+            explicit.unwrap_or_else(|| "default".to_string()),
+            UserRole::Admin,
+        ));
     }
 
     let Some(token) = token else {
         return Err("missing bearer token");
     };
-    hub.tokens
-        .get(token)
-        .cloned()
-        .ok_or("invalid token")
+
+    if let Some(session) = hub.sessions.resolve(&token) {
+        // 用户可能已被删除或禁用，每次请求重新核对。
+        return match hub.users.find(&session.username) {
+            Some(user) if user.enabled => Ok((session.username, user.role)),
+            _ => Err("invalid token"),
+        };
+    }
+
+    if let Some(user) = hub.tokens.get(&token) {
+        let role = hub
+            .users
+            .find(user)
+            .filter(|u| u.enabled)
+            .map(|u| u.role)
+            .unwrap_or(UserRole::User);
+        return Ok((user.clone(), role));
+    }
+
+    Err("invalid token")
 }
 
-/// 薄认证 + 租户解析：验证令牌 → 定位（必要时创建）该用户的 RuntimeContext。
+/// 认证 + 租户解析：验证令牌 → 定位（必要时创建）该用户的 RuntimeContext。
 async fn auth_middleware(
     State(state): State<AppState>,
     mut req: Request,
     next: Next,
 ) -> Response {
-    if req.uri().path() == "/health" {
+    let path = req.uri().path();
+    // CORS 预检必须先于鉴权放行，否则跨域请求拿不到许可。
+    if req.method() == Method::OPTIONS || path == "/health" || path == "/v1/auth/login" {
         return next.run(req).await;
     }
 
-    let user = match resolve_user(&state.hub, &req) {
-        Ok(u) => u,
-        Err(msg) => {
-            return (
-                StatusCode::UNAUTHORIZED,
-                Json(serde_json::json!({ "error": msg })),
-            )
-                .into_response();
-        }
+    let (user, role) = match resolve_user(&state.hub, &req) {
+        Ok(identity) => identity,
+        Err(msg) => return api_error(StatusCode::UNAUTHORIZED, msg).into_response(),
     };
 
     match state.hub.ctx_for(&user) {
         Ok(ctx) => {
             req.extensions_mut().insert(UserCtx {
-                user: user.clone(),
+                user,
+                role,
                 ctx,
             });
             next.run(req).await
         }
         Err(e) => {
             warn!(user = %user, error = %e, "open tenant runtime failed");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": "tenant_init_failed" })),
-            )
-                .into_response()
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, "tenant_init_failed").into_response()
         }
     }
+}
+
+/// 统一安全响应头；`no-store` 防止令牌与用户数据落进浏览器/代理缓存。
+async fn security_headers(req: Request, next: Next) -> Response {
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+    headers.insert(
+        axum::http::header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        axum::http::header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("DENY"),
+    );
+    headers.insert(
+        axum::http::header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        axum::http::header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    resp
 }
 
 fn read_deploy_version() -> String {
