@@ -123,6 +123,12 @@ HOST=root@1.2.3.4      # 普通用户写 ubuntu@1.2.3.4，需免密 sudo
 之后直接 `just deploy-ssh` 即可。优先级：命令行环境变量 > `docker/.env` > 内置默认值
 （旧的仓库根 `.env.deploy` 仍可作为兜底）。
 
+**不会每次都重新构建**：`deploy-ssh` 会比较 `dist/server/<arch>/server` 与 `dist/server/web/index.html`
+的时间戳和源码（各 crate 的 `src`、`Cargo.toml`、`Cargo.lock`、`vendor/pusa-core`）。源码没有更新
+就跳过编译和镜像构建，直接传包里已有的镜像；改了代码自动重建。强制重建用 `REBUILD=1`，
+强制作复用现有产物用 `SKIP_BUILD=1`。16 GB 内存机器编译 wasm 容易 OOM（build script 被 SIGKILL），
+必要时 `CARGO_BUILD_JOBS=2 just deploy-ssh`。
+
 **零基础机器也能一次初始化**：服务器上除了 ssh 什么都没有时，`deploy-ssh` 检测不到
 `${DIR}/.env` 就自动走离线初始化——建目录、Docker 缺失就地安装（官方源 → GitHub → Gitee
 三级回退）、生成 `.env` 与 compose、`docker load` 本地包、启动并等 healthy。全程不碰 registry，

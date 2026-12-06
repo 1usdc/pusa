@@ -11,6 +11,7 @@
 # just docker-publish # 自动构建缺失产物并发布 amd64+arm64 多架构镜像
 # 服务器安装 curl -fsSL https://raw.githubusercontent.com/1usdc/pusa/main/scripts/server-install.sh | sudo bash -s
 # just deploy-ssh # ssh部署
+# just admin # 查看服务器上的账号与初始密码（读 data/users.json）
 
 
 # 从 docker/.env 注入环境（compose / just server 共用）
@@ -84,12 +85,20 @@ docker-publish:
 # 本地构建 → 直接把镜像 tar 传到服务器 → ssh 控制启动（完全不经过 Docker Hub）
 # 服务器零基础也行：没有 .env 时自动离线初始化（建目录 / 缺 Docker 就地装 / 生成配置 / 起服务）
 # 服务器地址写在 docker/.env 的 HOST=（root@ip 或 user@ip），之后直接 just deploy-ssh
+# 产物比源码新时自动跳过构建；要强制重编用 REBUILD=1，内存紧张加 CARGO_BUILD_JOBS=2
 # HOST=root@1.2.3.4 just deploy-ssh            # 也可临时用环境变量覆盖
 # HOST=root@1.2.3.4 just deploy-ssh status     # status / logs / up
-# SKIP_BUILD=1 just deploy-ssh                 # 复用 dist/server，只重打镜像传过去
+# SKIP_BUILD=1 just deploy-ssh                 # 强制复用 dist/server，只重打镜像传过去
+# 本地构建 → 传镜像 tar → ssh 控制启动（不经过 Docker Hub）
 [unix]
 deploy-ssh action="deploy":
     bash scripts/deploy-ssh.sh {{action}}
+
+# 等价于 just deploy-ssh users
+# 查看服务器上的账号与初始密码（读取 data/users.json，权限 600）
+[unix]
+admin:
+    bash scripts/deploy-ssh.sh users
 
 # 预构建 Rust 构建镜像（带 pkg-config/libssl-dev），避免每次 build-server 都 apt-get
 # 之后：PUSA_BUILD_IMAGE=pusa-rust-builder:1.96 just build-server

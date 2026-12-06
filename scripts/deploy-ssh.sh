@@ -26,7 +26,8 @@
 # 常用变量：
 #   DIR=/opt/pusa        服务器安装目录
 #   PREFIX=uba9          镜像命名空间（零基础初始化时决定 .env 里的镜像名）
-#   SKIP_BUILD=1         复用 dist/server 现有产物，不重新编译
+#   SKIP_BUILD=1         强制复用 dist/server 现有产物，不重新编译
+#   REBUILD=1            强制重新构建产物与镜像
 #   SKIP_WEB=1           复用已有 web 产物（只重编 Rust 侧）
 #   TAG=xxx              自定义镜像 tag（默认 <版本>-<sha>[-dirty]，同 docker-publish）
 #   SSH_OPTS="-p 2222"   给 ssh/rsync/scp 追加参数（默认 22 端口）
@@ -49,9 +50,14 @@ SSH_OPTS="${SSH_OPTS:-}"
 # 从 docker/.env 取单个键：只读需要的几项，不整文件 source，
 # 免得把 OPENAI_API_KEY 之类的值带进脚本环境。
 dotenv_get() {
-  local key="$1" file="${ROOT}/docker/.env" line val=""
+  local key="$1" file="${ROOT}/docker/.env" line val="" count
   [[ -f "${file}" ]] || return 0
-  line="$(grep -m1 -E "^[[:space:]]*${key}[[:space:]]*=" "${file}" 2>/dev/null || true)"
+  count="$(grep -cE "^[[:space:]]*${key}[[:space:]]*=" "${file}" 2>/dev/null || true)"
+  if [[ "${count:-0}" -gt 1 ]]; then
+    printf '\033[33m!!\033[0m docker/.env 里 %s 写了 %s 次，按最后一行生效\n' "${key}" "${count}" >&2
+  fi
+  # 与 dotenvy（just 的 dotenv）一致：重复键取最后一个
+  line="$(grep -E "^[[:space:]]*${key}[[:space:]]*=" "${file}" 2>/dev/null | tail -1 || true)"
   [[ -n "${line}" ]] || return 0
   val="${line#*=}"
   val="${val%$'\r'}"
@@ -73,6 +79,10 @@ dotenv_get() {
 [[ -n "${PORT:-}"   ]] || PORT="$(dotenv_get PUSA_PORT)"
 DIR="${DIR:-/opt/pusa}"
 
+# scp 的端口参数是大写 -P（小写 -p 是"保留时间戳"），直接透传 SSH_OPTS 会把 "60044"
+# 当成本地文件名。这里把独立的 -p <port> 转成 -P <port>，其余 -o 之类的原样保留。
+SCP_OPTS="$(printf '%s' "${SSH_OPTS}" | sed -E 's/(^|[[:space:]])-p([[:space:]]|$)/\1-P\2/g')"
+
 # 兼容旧约定：仓库根 .env.deploy 里只写了 HOST 时依然生效（优先级最低）
 if [[ -z "${HOST}" && -f "${ROOT}/.env.deploy" ]]; then
   # shellcheck disable=SC1091
@@ -87,6 +97,37 @@ die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 sshx() { ssh ${SSH_OPTS} "$HOST" "$@"; }
 
 [[ -n "${HOST}" ]] || die "缺少 HOST：在 docker/.env 里加一行 HOST=root@1.2.3.4（或临时 HOST=… bash scripts/deploy-ssh.sh）"
+
+# —— 动作：users / admin —— 读取服务器上的账号密码（users.json）
+# 容器以 root 运行，写出的 users.json 属 root:root 600，宿主机普通用户 cat 会被拒；
+# 所以优先用 docker exec 在容器里读（junda 在 docker 组即可），宿主机可读时再退回直读。
+if [[ "${ACTION}" == "users" || "${ACTION}" == "admin" ]]; then
+  REMOTE_USERS="${DIR}/data/users.json"
+  USERS_JSON=""
+
+  if sshx "docker inspect -f '{{.State.Running}}' pusa-server 2>/dev/null" 2>/dev/null | grep -q true; then
+    info "读取 ${HOST}:pusa-server:/work/data/users.json（经 docker exec）"
+    USERS_JSON="$(sshx "docker exec pusa-server cat /work/data/users.json" 2>/dev/null || true)"
+  fi
+
+  if [[ -z "${USERS_JSON}" ]] && sshx "test -r '${REMOTE_USERS}'" 2>/dev/null; then
+    info "读取 ${HOST}:${REMOTE_USERS}"
+    USERS_JSON="$(sshx "cat '${REMOTE_USERS}'" 2>/dev/null || true)"
+  fi
+
+  if [[ -z "${USERS_JSON}" ]]; then
+    die "读不到 ${REMOTE_USERS}：
+      - 容器没在跑？先 just deploy-ssh up / status
+      - 或文件属 root:root 600（容器以 root 运行），宿主机 junda 无读权限；
+        手工查看：ssh ${HOST} 'docker exec pusa-server cat /work/data/users.json'"
+  fi
+
+  if ! printf '%s' "${USERS_JSON}" | python3 "${ROOT}/scripts/show-users.py"; then
+    warn "解析失败，直接输出原文："
+    printf '%s\n' "${USERS_JSON}"
+  fi
+  exit 0
+fi
 
 # —— 0. 探测远端身份：root / 普通用户 / 是否需要 sudo ——
 info "连接 ${HOST} …"
@@ -184,10 +225,35 @@ fi
 info "tag：${TAG}"
 
 # —— 2. 构建产物（web + 目标架构 server/.so）——
-if [[ "${SKIP_BUILD:-0}" == "1" ]]; then
-  info "跳过构建，复用 dist/server"
-  [[ -f "dist/server/${ARCH}/server" && -f dist/server/web/index.html ]] \
+# 默认智能跳过：dist/server 里的产物比源码新就不再重编（改代码后自动重建）。
+#   SKIP_BUILD=1  强制复用现有产物（不检查新旧）
+#   REBUILD=1     强制重新构建
+BUILT_BIN="dist/server/${ARCH}/server"
+BUILT_WEB="dist/server/web/index.html"
+
+# 源码里是否存在比 $1 更新的文件（含依赖 crate 与 vendor 预编译库）
+sources_newer_than() {
+  local ref="$1" hit=""
+  hit="$(find protocol/src shared/src server/src web/src ui/src ui/assets \
+              protocol/Cargo.toml shared/Cargo.toml server/Cargo.toml \
+              web/Cargo.toml ui/Cargo.toml \
+              Cargo.toml Cargo.lock vendor/pusa-core \
+              -type f -newer "${ref}" -print -quit 2>/dev/null || true)"
+  [[ -n "${hit}" ]]
+}
+
+if [[ "${REBUILD:-0}" == "1" ]]; then
+  info "强制构建（REBUILD=1）"
+  env -u PLATFORMS PLATFORM="linux/${ARCH}" SKIP_WEB="${SKIP_WEB:-0}" \
+    bash scripts/build-server.sh
+elif [[ "${SKIP_BUILD:-0}" == "1" ]]; then
+  info "跳过构建（SKIP_BUILD=1），复用 dist/server"
+  [[ -f "${BUILT_BIN}" && -f "${BUILT_WEB}" ]] \
     || die "dist/server 里缺少 ${ARCH} 或 web 产物，去掉 SKIP_BUILD=1 重新构建"
+elif [[ -f "${BUILT_BIN}" && -f "${BUILT_WEB}" ]] \
+     && ! sources_newer_than "${BUILT_BIN}" && ! sources_newer_than "${BUILT_WEB}"; then
+  info "产物已是最新，跳过构建（源码有改动会自动重建；强制重建用 REBUILD=1）"
+  SKIP_BUILD=1
 else
   info "构建 ${ARCH} 产物（PLATFORM=linux/${ARCH}）"
   env -u PLATFORMS \
@@ -197,23 +263,38 @@ else
 fi
 
 # —— 3. 本地构建单架构镜像（--load 到本机，不 push）——
-info "本地构建镜像（不做多架构、不 push）"
-env -u PLATFORMS \
-  PUSH=0 \
-  PLATFORM="linux/${ARCH}" \
-  TAG="${TAG}" \
-  DOCKERHUB_NAMESPACE="${NAMESPACE}" \
-  bash scripts/docker-publish.sh
-
 IMAGE="${IMAGE_SERVER}:${TAG}"
+if [[ "${SKIP_BUILD:-0}" == "1" && "${REBUILD:-0}" != "1" ]] \
+   && docker image inspect "${IMAGE}" >/dev/null 2>&1; then
+  info "本地已有镜像 ${IMAGE}，跳过镜像构建（REBUILD=1 可强制重建）"
+else
+  info "本地构建镜像（不做多架构、不 push）"
+  env -u PLATFORMS \
+    PUSH=0 \
+    PLATFORM="linux/${ARCH}" \
+    TAG="${TAG}" \
+    DOCKERHUB_NAMESPACE="${NAMESPACE}" \
+    bash scripts/docker-publish.sh
+fi
+
 docker image inspect "${IMAGE}" >/dev/null 2>&1 || die "本地没有镜像 ${IMAGE}"
 
 # —— 4. 打包 + 传到远端 $HOME（不依赖对安装目录的写权限）——
 STAMP="$(date +%Y%m%d%H%M%S)"
 LOCAL_TAR="${ROOT}/dist/pusa-server-${TAG}-${STAMP}.tar.gz"
 REMOTE_TAR="${REMOTE_HOME}/pusa-image.tar.gz"
-info "打包镜像 → $(basename "${LOCAL_TAR}")"
-docker save "${IMAGE}" | gzip -1 > "${LOCAL_TAR}"
+# 没重建产物时，直接复用同 tag 的上一个包，省掉一次 docker save（几百 MB 写盘）
+REUSE_TAR=""
+if [[ "${SKIP_BUILD:-0}" == "1" && "${REBUILD:-0}" != "1" ]]; then
+  REUSE_TAR="$(ls -1t "${ROOT}/dist"/pusa-server-"${TAG}"-*.tar.gz 2>/dev/null | head -1 || true)"
+fi
+if [[ -n "${REUSE_TAR}" ]]; then
+  LOCAL_TAR="${REUSE_TAR}"
+  info "复用已有镜像包 $(basename "${LOCAL_TAR}")（$(du -h "${LOCAL_TAR}" | awk '{print $1}')）"
+else
+  info "打包镜像 → $(basename "${LOCAL_TAR}")"
+  docker save "${IMAGE}" | gzip -1 > "${LOCAL_TAR}"
+fi
 info "包大小 $(du -h "${LOCAL_TAR}" | awk '{print $1}')，开始传输到 ${REMOTE_TAR}"
 
 if command -v rsync >/dev/null 2>&1 && sshx 'command -v rsync >/dev/null 2>&1' 2>/dev/null; then
@@ -221,14 +302,14 @@ if command -v rsync >/dev/null 2>&1 && sshx 'command -v rsync >/dev/null 2>&1' 2
   rsync -P --partial --inplace -e "ssh ${SSH_OPTS}" "${LOCAL_TAR}" "${HOST}:pusa-image.tar.gz"
 else
   warn "远端没有 rsync，退回 scp（不可续传）"
-  scp ${SSH_OPTS} "${LOCAL_TAR}" "${HOST}:pusa-image.tar.gz"
+  scp ${SCP_OPTS} "${LOCAL_TAR}" "${HOST}:pusa-image.tar.gz"
 fi
 
 # —— 5a. 零基础：用离线包跑一次 server-install.sh（建目录 / 装 Docker / 生成 .env + compose）——
 if (( BOOTSTRAP )); then
   INSTALL_REMOTE="${REMOTE_HOME}/pusa-install.sh"
   info "上传安装脚本 → ${INSTALL_REMOTE}"
-  scp ${SSH_OPTS} scripts/server-install.sh "${HOST}:pusa-install.sh"
+  scp ${SCP_OPTS} scripts/server-install.sh "${HOST}:pusa-install.sh"
 
   info "离线初始化（不拉 registry）"
   if ! sshx "${SUDO}bash ${INSTALL_REMOTE} --dir ${DIR} --local-image ${REMOTE_TAR} --tag ${TAG} --prefix ${NAMESPACE} --platform linux/${ARCH} --port ${PORT} --no-openai"; then
