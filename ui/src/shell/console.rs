@@ -638,9 +638,6 @@ fn skill_market_warning_for_ui(warning: &str, developer_mode: bool) -> String {
     if warning.starts_with("ClawHub: ") {
         return "ClawHub：连接失败".to_string();
     }
-    if warning.starts_with("SkillsMP: ") {
-        return "SkillsMP：连接失败".to_string();
-    }
     if warning.starts_with("腾讯 SkillHub: ") {
         return "腾讯 SkillHub：连接失败".to_string();
     }
@@ -2129,7 +2126,6 @@ fn skill_equip_button_label(slugs: &[String], slug: &str) -> &'static str {
 fn skill_source_label(source: &str) -> &'static str {
     match source {
         "clawhub" => "ClawHub",
-        "skillsmp" => "SkillsMP",
         "tencent-skillhub" => "腾讯 SkillHub",
         _ => "技能市场",
     }
@@ -2144,11 +2140,6 @@ fn default_skill_market_stations() -> Vec<SkillRegistryDto> {
             homepage: "https://clawhub.ai".into(),
         },
         SkillRegistryDto {
-            id: "skillsmp".into(),
-            name: "SkillsMP".into(),
-            homepage: "https://skillsmp.com".into(),
-        },
-        SkillRegistryDto {
             id: "tencent-skillhub".into(),
             name: "腾讯 SkillHub".into(),
             homepage: "https://skillhub.tencent.com".into(),
@@ -2159,7 +2150,6 @@ fn default_skill_market_stations() -> Vec<SkillRegistryDto> {
 fn skill_station_warning_matches(warning: &str, station_id: &str) -> bool {
     match station_id {
         "clawhub" => warning.starts_with("ClawHub"),
-        "skillsmp" => warning.starts_with("SkillsMP"),
         "tencent-skillhub" => warning.starts_with("腾讯 SkillHub"),
         _ => true,
     }
@@ -7424,7 +7414,8 @@ pub fn Console(
                                     }
                                 }
                             }
-                            #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+                            // 与上方 style 常量导入条件一致：仅 wasm32 + web 编译
+                            #[cfg(all(target_arch = "wasm32", feature = "web"))]
                             {
                                 let terminal_is_max =
                                     (terminal_height() - AC_TERMINAL_MAX_HEIGHT_PX).abs() < 0.5;

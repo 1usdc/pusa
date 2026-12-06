@@ -1604,11 +1604,6 @@ pub fn SidebarPluginMarket(
                     "扩展市场"
                 }
             }
-            if !plugin_available() {
-                div { class: crate::shell::style::SKILLS_BANNER_WARN,
-                    "桌面端会把扩展安装到用户插件目录（不随 App 升级丢失）；Web 可浏览与搜索，安装请用桌面版。"
-                }
-            }
             if list_loading {
                 div { class: crate::shell::style::SKILLS_LIST,
                     for _ in 0..4 {

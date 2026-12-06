@@ -375,10 +375,10 @@ core: [
       {t:"fn",n:"handle_anthropic_sse_data / finalize_tool_uses",d:"解析 content_block_start/delta、message_delta，拼回 ModelToolCall"},
       {t:"fn",n:"complete_anthropic_messages(...)",d:"非流式补全，拼接所有 text block"},
     ]},
-    {n:"core/skills.rs",k:"file",l:1103,d:"技能市场：聚合 ClawHub / SkillsMP / 腾讯 SkillHub 三源，搜索、安装、列举、卸载，含安全解压与 GitHub 目录下载。",s:[
-      {t:"fn",n:"search_market(query)",d:"三源聚合、去重、过滤、按 stars 排序"},
-      {t:"fn",n:"install_market_skill(source, id, name, url)",d:"按来源安装：ClawHub API / SkillsMP zip / GitHub"},
-      {t:"fn",n:"fetch_clawhub / fetch_tencent_skillhub / fetch_skillsmp",d:"各上游注册表抓取与搜索"},
+    {n:"core/skills.rs",k:"file",l:1103,d:"技能市场：聚合 ClawHub / 腾讯 SkillHub 两源，搜索、安装、列举、卸载，含安全解压。",s:[
+      {t:"fn",n:"search_market(query)",d:"双源聚合、去重、过滤、按 stars 排序"},
+      {t:"fn",n:"install_market_skill(source, id)",d:"按来源安装：ClawHub / 腾讯 SkillHub 的 zip 包"},
+      {t:"fn",n:"fetch_clawhub / fetch_tencent_skillhub",d:"各上游注册表抓取与搜索"},
       {t:"fn",n:"install_zip_bytes / sanitized_archive_path",d:"安全解压与路径穿越防护"},
       {t:"fn",n:"list_installed_skills / uninstall_installed_skill",d:"本地已安装技能列举与卸载"},
     ]},
