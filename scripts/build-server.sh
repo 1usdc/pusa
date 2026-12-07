@@ -49,6 +49,12 @@ if [[ "${SKIP_WEB:-0}" == "1" && -f "${OUT}/web/index.html" ]]; then
   REUSE_WEB=1
 else
   echo "==> 1/2 构建 Web 前端（wasm，与架构无关）"
+  # Tailwind：已装好 node_modules 就重新生成，否则用已提交的产物继续。
+  if [[ -x node_modules/.bin/tailwindcss ]]; then
+    npx tailwindcss -i ui/assets/css/app.css -o ui/assets/css/styles.css --minify
+  else
+    echo "warn: 缺少 node_modules/.bin/tailwindcss，跳过 Tailwind 生成（使用已提交的 ui/assets/css/styles.css）" >&2
+  fi
   if ! command -v dx >/dev/null 2>&1; then
     echo "error: 缺少 dx（dioxus-cli）：curl -sSL http://dioxus.dev/install.sh | sh" >&2
     exit 1

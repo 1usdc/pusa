@@ -53,9 +53,15 @@ pub fn fs_available() -> bool {
     true
 }
 
+/// Web 端：组件直接读 `use_context::<FsEnabledCtx>().0()` Signal，
+/// 不再用这个全局函数；保留仅作兼容。
 #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+#[allow(dead_code)]
 pub fn fs_available() -> bool {
-    false
+    // 组件层面改用 FsEnabledCtx Signal；这里作为兜底保留。
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static AVAIL: AtomicBool = AtomicBool::new(false);
+    AVAIL.load(Ordering::Relaxed)
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
@@ -67,7 +73,9 @@ pub fn fs_workspace_root() -> String {
 
 #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
 pub fn fs_workspace_root() -> String {
-    String::new()
+    use std::sync::OnceLock;
+    static ROOT: OnceLock<String> = OnceLock::new();
+    ROOT.get().cloned().unwrap_or_default()
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
@@ -92,7 +100,7 @@ pub fn fs_git_head_status(_root: &str) -> Option<(String, bool)> {
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-pub fn fs_list_dir(path: &str) -> Result<Vec<FsEntryDto>, String> {
+pub async fn fs_list_dir(path: &str) -> Result<Vec<FsEntryDto>, String> {
     crate::desktop::files::list_dir(Path::new(path)).map(|entries| {
         entries
             .into_iter()
@@ -106,71 +114,127 @@ pub fn fs_list_dir(path: &str) -> Result<Vec<FsEntryDto>, String> {
 }
 
 #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-pub fn fs_list_dir(_path: &str) -> Result<Vec<FsEntryDto>, String> {
-    Err("Web 端无法访问本机文件系统。".into())
+pub async fn fs_list_dir(path: &str) -> Result<Vec<FsEntryDto>, String> {
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    {
+        crate::web::fs_api::fs_list(path).await
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+    {
+        let _ = path;
+        Err("Web 端无法访问本机文件系统。".into())
+    }
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-pub fn fs_read_text(path: &str) -> Result<String, String> {
+pub async fn fs_read_text(path: &str) -> Result<String, String> {
     crate::desktop::files::read_text_file(Path::new(path))
 }
 
 #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-pub fn fs_read_text(_path: &str) -> Result<String, String> {
-    Err("Web 端无法读取本机文件。".into())
+pub async fn fs_read_text(path: &str) -> Result<String, String> {
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    {
+        crate::web::fs_api::fs_read(path).await
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+    {
+        let _ = path;
+        Err("Web 端无法读取本机文件。".into())
+    }
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-pub fn fs_write_text(path: &str, content: &str) -> Result<(), String> {
+pub async fn fs_write_text(path: &str, content: &str) -> Result<(), String> {
     crate::desktop::files::write_text_file(Path::new(path), content)
 }
 
 #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-pub fn fs_write_text(_path: &str, _content: &str) -> Result<(), String> {
-    Err("Web 端无法写入本机文件。".into())
+pub async fn fs_write_text(path: &str, content: &str) -> Result<(), String> {
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    {
+        crate::web::fs_api::fs_write(path, content).await
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+    {
+        let _ = (path, content);
+        Err("Web 端无法写入本机文件。".into())
+    }
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-pub fn fs_create_file(parent: &str, name: &str) -> Result<String, String> {
+pub async fn fs_create_file(parent: &str, name: &str) -> Result<String, String> {
     crate::desktop::files::create_file(Path::new(parent), name)
         .map(|p| p.to_string_lossy().into_owned())
 }
 
 #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-pub fn fs_create_file(_parent: &str, _name: &str) -> Result<String, String> {
-    Err("Web 端无法创建文件。".into())
+pub async fn fs_create_file(parent: &str, name: &str) -> Result<String, String> {
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    {
+        crate::web::fs_api::fs_create(parent, name, false).await
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+    {
+        let _ = (parent, name);
+        Err("Web 端无法创建文件。".into())
+    }
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-pub fn fs_create_folder(parent: &str, name: &str) -> Result<String, String> {
+pub async fn fs_create_folder(parent: &str, name: &str) -> Result<String, String> {
     crate::desktop::files::create_folder(Path::new(parent), name)
         .map(|p| p.to_string_lossy().into_owned())
 }
 
 #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-pub fn fs_create_folder(_parent: &str, _name: &str) -> Result<String, String> {
-    Err("Web 端无法创建文件夹。".into())
+pub async fn fs_create_folder(parent: &str, name: &str) -> Result<String, String> {
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    {
+        crate::web::fs_api::fs_create(parent, name, true).await
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+    {
+        let _ = (parent, name);
+        Err("Web 端无法创建文件夹。".into())
+    }
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-pub fn fs_rename(path: &str, new_name: &str) -> Result<String, String> {
+pub async fn fs_rename(path: &str, new_name: &str) -> Result<String, String> {
     crate::desktop::files::rename_entry(Path::new(path), new_name)
         .map(|p| p.to_string_lossy().into_owned())
 }
 
 #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-pub fn fs_rename(_path: &str, _new_name: &str) -> Result<String, String> {
-    Err("Web 端无法重命名。".into())
+pub async fn fs_rename(path: &str, new_name: &str) -> Result<String, String> {
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    {
+        crate::web::fs_api::fs_rename(path, new_name).await
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+    {
+        let _ = (path, new_name);
+        Err("Web 端无法重命名。".into())
+    }
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-pub fn fs_delete(path: &str) -> Result<(), String> {
+pub async fn fs_delete(path: &str) -> Result<(), String> {
     crate::desktop::files::delete_entry(Path::new(path))
 }
 
 #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-pub fn fs_delete(_path: &str) -> Result<(), String> {
-    Err("Web 端无法删除。".into())
+pub async fn fs_delete(path: &str) -> Result<(), String> {
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    {
+        crate::web::fs_api::fs_delete(path).await
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+    {
+        let _ = path;
+        Err("Web 端无法删除。".into())
+    }
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
@@ -959,16 +1023,31 @@ pub fn fs_resolve_tool_path(path: &str) -> String {
 }
 
 /// 在侧栏文件树中展开 `path` 的所有祖先目录并预热缓存，使目标行可见。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 pub fn fs_reveal_in_tree(
     root: &str,
     path: &str,
     expanded: &mut HashSet<String>,
     cache: &mut HashMap<String, Result<Vec<FsEntryDto>, String>>,
 ) {
+    use crate::desktop::files::list_dir;
     if root.is_empty() || path.is_empty() {
         return;
     }
-    ensure_dir_cached(cache, root);
+    // native 下直接用同步文件 API 预热
+    if let Ok(entries) = list_dir(Path::new(root)) {
+        cache.insert(
+            root.to_string(),
+            Ok(entries
+                .into_iter()
+                .map(|e| FsEntryDto {
+                    name: e.name,
+                    path: e.path,
+                    is_dir: e.is_dir,
+                })
+                .collect()),
+        );
+    }
     let root_p = Path::new(root);
     let path_p = Path::new(path);
     let Ok(rel) = path_p.strip_prefix(root_p) else {
@@ -987,7 +1066,52 @@ pub fn fs_reveal_in_tree(
         }
         let dir = acc.to_string_lossy().into_owned();
         expanded.insert(dir.clone());
-        ensure_dir_cached(cache, &dir);
+        if let Ok(entries) = list_dir(Path::new(&dir)) {
+            cache.insert(
+                dir,
+                Ok(entries
+                    .into_iter()
+                    .map(|e| FsEntryDto {
+                        name: e.name,
+                        path: e.path,
+                        is_dir: e.is_dir,
+                    })
+                    .collect()),
+            );
+        }
+    }
+}
+
+#[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+pub fn fs_reveal_in_tree(
+    root: &str,
+    path: &str,
+    expanded: &mut HashSet<String>,
+    cache: &mut HashMap<String, Result<Vec<FsEntryDto>, String>>,
+) {
+    // Web 端：只处理展开 state，缓存预热由组件内部的 spawn async 逻辑负责
+    if root.is_empty() || path.is_empty() {
+        return;
+    }
+    // 已被组件的 use_effect 异步加载覆盖
+    let _ = cache;
+    let root_p = Path::new(root);
+    let path_p = Path::new(path);
+    let Ok(rel) = path_p.strip_prefix(root_p) else {
+        return;
+    };
+    let mut acc = root_p.to_path_buf();
+    let comps: Vec<_> = rel.components().collect();
+    if comps.is_empty() {
+        return;
+    }
+    for (i, comp) in comps.iter().enumerate() {
+        acc.push(comp);
+        if i + 1 >= comps.len() {
+            break;
+        }
+        let dir = acc.to_string_lossy().into_owned();
+        expanded.insert(dir);
     }
 }
 
@@ -997,14 +1121,14 @@ pub fn fs_name_is_muted(name: &str) -> bool {
 }
 
 /// 刷新某一目录缓存；若 `dir` 为根则只写根。
-pub fn fs_cache_reload(cache: &mut HashMap<String, Result<Vec<FsEntryDto>, String>>, dir: &str) {
-    cache.insert(dir.to_string(), fs_list_dir(dir));
+pub async fn fs_cache_reload(cache: &mut HashMap<String, Result<Vec<FsEntryDto>, String>>, dir: &str) {
+    cache.insert(dir.to_string(), fs_list_dir(dir).await);
 }
 
 /// 刷新工作区根与当前已展开目录；仅在列表内容变化时写入 cache。
 /// 保留未展开目录的缓存条目，避免不必要的整树清空。
 /// 返回是否有任何目录发生了更新。
-pub fn fs_cache_reload_open(
+pub async fn fs_cache_reload_open(
     cache: &mut HashMap<String, Result<Vec<FsEntryDto>, String>>,
     root: &str,
     expanded: &HashSet<String>,
@@ -1014,7 +1138,7 @@ pub fn fs_cache_reload_open(
     }
     let mut changed = false;
     for dir in fs_open_dirs(root, expanded) {
-        let fresh = fs_list_dir(&dir);
+        let fresh = fs_list_dir(&dir).await;
         let differs = match cache.get(&dir) {
             Some(prev) => prev != &fresh,
             None => true,
@@ -1029,7 +1153,7 @@ pub fn fs_cache_reload_open(
 
 /// 根 + 已展开目录是否相对 cache 已过期（不修改 cache）。
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-pub fn fs_cache_open_is_stale(
+pub async fn fs_cache_open_is_stale(
     cache: &HashMap<String, Result<Vec<FsEntryDto>, String>>,
     root: &str,
     expanded: &HashSet<String>,
@@ -1038,7 +1162,7 @@ pub fn fs_cache_open_is_stale(
         return false;
     }
     for dir in fs_open_dirs(root, expanded) {
-        let fresh = fs_list_dir(&dir);
+        let fresh = fs_list_dir(&dir).await;
         match cache.get(&dir) {
             Some(prev) if prev == &fresh => {}
             _ => return true,
@@ -1140,7 +1264,8 @@ fn reload_open_file(
     if !drafts.contains_key(path) && !load_errors.contains_key(path) {
         return;
     }
-    match fs_read_text(path) {
+    // 直调同步文件 API，绕开 async 的 fs_read_text 包装
+    match crate::desktop::files::read_text_file(Path::new(path)) {
         Ok(content) => {
             load_errors.remove(path);
             baselines.insert(path.to_string(), content.clone());
@@ -1233,16 +1358,60 @@ pub fn fs_visible_rows(
     out
 }
 
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 fn ensure_dir_cached(cache: &mut HashMap<String, Result<Vec<FsEntryDto>, String>>, dir: &str) {
+    use crate::desktop::files::list_dir;
     match cache.get(dir) {
         Some(Ok(_)) => {}
-        _ => fs_cache_reload(cache, dir),
+        _ => {
+            cache.insert(
+                dir.to_string(),
+                list_dir(Path::new(dir)).map(|entries| {
+                    entries
+                        .into_iter()
+                        .map(|e| FsEntryDto {
+                            name: e.name,
+                            path: e.path,
+                            is_dir: e.is_dir,
+                        })
+                        .collect()
+                }),
+            );
+        }
+    }
+}
+
+#[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+#[allow(dead_code)]
+async fn ensure_dir_cached(cache: &mut HashMap<String, Result<Vec<FsEntryDto>, String>>, dir: &str) {
+    match cache.get(dir) {
+        Some(Ok(_)) => {}
+        _ => fs_cache_reload(cache, dir).await,
     }
 }
 
 /// 展开目录时强制重新列举，避免折叠期间外部门改导致缓存过期。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 fn reload_dir_on_expand(cache: &mut HashMap<String, Result<Vec<FsEntryDto>, String>>, dir: &str) {
-    fs_cache_reload(cache, dir);
+    use crate::desktop::files::list_dir;
+    cache.insert(
+        dir.to_string(),
+        list_dir(Path::new(dir)).map(|entries| {
+            entries
+                .into_iter()
+                .map(|e| FsEntryDto {
+                    name: e.name,
+                    path: e.path,
+                    is_dir: e.is_dir,
+                })
+                .collect()
+        }),
+    );
+}
+
+#[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+async fn reload_dir_on_expand(cache: &mut HashMap<String, Result<Vec<FsEntryDto>, String>>, dir: &str) {
+    fs_cache_reload(cache, dir).await;
 }
 
 fn resolve_create_parent(
@@ -1384,7 +1553,34 @@ pub fn SidebarFileExplorer(
             if !fs_available() || root.is_empty() {
                 return;
             }
-            children_cache.with_mut(|cache| ensure_dir_cached(cache, &root));
+            // Web 端：异步从 /v1/fs/list 拉取，结果写回 Signal
+            #[cfg(all(target_arch = "wasm32", feature = "web"))]
+            {
+                let root = root.clone();
+                let mut children_cache = children_cache.clone();
+                spawn(async move {
+                    match crate::web::fs_api::fs_list(&root).await {
+                        Ok(entries) => {
+                            children_cache.with_mut(|cache| {
+                                cache.insert(
+                                    root.clone(),
+                                    Ok(entries),
+                                );
+                            });
+                        }
+                        Err(e) => {
+                            children_cache.with_mut(|cache| {
+                                cache.insert(root, Err(e));
+                            });
+                        }
+                    }
+                });
+            }
+            // Native 端：同步缓存
+            #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+            {
+                children_cache.with_mut(|cache| ensure_dir_cached(cache, &root));
+            }
         }
     });
 
@@ -1411,18 +1607,43 @@ pub fn SidebarFileExplorer(
                 return;
             }
             let open = expanded();
-            // 先只读比对，避免无变化时 with_mut 触发无意义重渲染。
-            let stale = fs_cache_open_is_stale(&children_cache.peek(), &root, &open);
-            if !stale {
-                return;
+            // native-only 轮询逻辑；把 async 函数塞进 spawn 里跑
+            #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+            {
+                let root_clone = root.clone();
+                let mut children_cache_sig = children_cache.clone();
+                let open_clone = open.clone();
+                spawn(async move {
+                    let stale = fs_cache_open_is_stale(
+                        &children_cache_sig.peek(),
+                        &root_clone,
+                        &open_clone,
+                    ).await;
+                    if !stale {
+                        return;
+                    }
+                    let mut cache = children_cache_sig();
+                    let _ = fs_cache_reload_open(
+                        &mut cache,
+                        &root_clone,
+                        &open_clone,
+                    ).await;
+                    children_cache_sig.set(cache);
+                });
             }
-            children_cache.with_mut(|cache| {
-                let _ = fs_cache_reload_open(cache, &root, &open);
-            });
         });
     }
 
-    if !fs_available() {
+    // Web 端：探测结果由全局 Signal 控制，变化时自动 rerender
+    #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+    let fs_enabled_signal = use_context::<crate::shell::FsEnabledCtx>();
+    #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+    let fs_enabled_now = fs_enabled_signal.0();
+
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    let fs_enabled_now = fs_available();
+
+    if !fs_enabled_now {
         return rsx! {
             div { class: crate::shell::style::FILES_PANEL,
                 div { class: crate::shell::style::FILES_UNAVAILABLE,
@@ -1565,28 +1786,43 @@ pub fn SidebarFileExplorer(
                                 let name = create_name();
                                 let parent = create_parent()
                                     .unwrap_or_else(|| root_create.clone());
-                                let result = match kind {
-                                    FsCreateKind::File => fs_create_file(&parent, &name),
-                                    FsCreateKind::Folder => fs_create_folder(&parent, &name),
-                                };
-                                match result {
-                                    Ok(created) => {
-                                        children_cache.with_mut(|cache| {
-                                            fs_cache_reload(cache, &parent);
-                                        });
-                                        expanded.with_mut(|set| {
-                                            set.insert(parent.clone());
-                                        });
-                                        selected_path.set(Some(created.clone()));
-                                        create_mode.set(None);
-                                        create_name.set(String::new());
-
-                                        if kind == FsCreateKind::File {
-                                            on_open_file.call(created);
+                                let mut children_cache = children_cache.clone();
+                                let mut expanded_sig = expanded.clone();
+                                let mut selected_path_sig = selected_path.clone();
+                                let mut create_mode_sig = create_mode.clone();
+                                let mut create_name_sig = create_name.clone();
+                                let toast_create = toast.clone();
+                                let parent_clone = parent.clone();
+                                let kind_clone = kind.clone();
+                                let on_open_file = on_open_file.clone();
+                                spawn(async move {
+                                    let result = match kind_clone {
+                                        FsCreateKind::File => {
+                                            fs_create_file(&parent_clone, &name).await
                                         }
+                                        FsCreateKind::Folder => {
+                                            fs_create_folder(&parent_clone, &name).await
+                                        }
+                                    };
+                                    match result {
+                                        Ok(created) => {
+                                            let mut cache = children_cache();
+                                            fs_cache_reload(&mut cache, &parent_clone).await;
+                                            children_cache.set(cache);
+                                            expanded_sig.with_mut(|set| {
+                                                set.insert(parent_clone.clone());
+                                            });
+                                            selected_path_sig.set(Some(created.clone()));
+                                            create_mode_sig.set(None);
+                                            create_name_sig.set(String::new());
+
+                                            if kind_clone == FsCreateKind::File {
+                                                on_open_file.call(created);
+                                            }
+                                        }
+                                        Err(err) => toast_create.error(err),
                                     }
-                                    Err(err) => toast.error(err),
-                                }
+                                });
                             },
                         }
                         button {
@@ -1699,29 +1935,39 @@ pub fn SidebarFileExplorer(
                                                             e.stop_propagation();
                                                             let old = path_rename.clone();
                                                             let new_name = rename_draft();
-                                                            match fs_rename(&old, &new_name) {
-                                                                Ok(new_path) => {
-                                                                    let parent = Path::new(&old)
-                                                                        .parent()
-                                                                        .map(|p| p.to_string_lossy().into_owned())
-                                                                        .unwrap_or_else(|| root_fallback.clone());
-                                                                    children_cache.with_mut(|cache| {
-                                                                        fs_cache_reload(cache, &parent);
-                                                                    });
-                                                                    if is_dir {
-                                                                        expanded.with_mut(|set| {
-                                                                            set.remove(&old);
-                                                                            set.insert(new_path.clone());
-                                                                        });
+                                                            let mut children_cache_rename = children_cache.clone();
+                                                            let mut expanded_rename = expanded.clone();
+                                                            let mut selected_path_rename = selected_path.clone();
+                                                            let mut selected_paths_rename = selected_paths.clone();
+                                                            let mut renaming_path_rename = renaming_path.clone();
+                                                            let mut rename_draft_rename = rename_draft.clone();
+                                                            let toast_rename = toast.clone();
+                                                            let root_fallback_rename = root_fallback.clone();
+                                                            let is_dir_rename = is_dir;
+                                                            spawn(async move {
+                                                                match fs_rename(&old, &new_name).await {
+                                                                    Ok(new_path) => {
+                                                                        let parent = Path::new(&old)
+                                                                            .parent()
+                                                                            .map(|p| p.to_string_lossy().into_owned())
+                                                                            .unwrap_or_else(|| root_fallback_rename.clone());
+                                                                        let mut cache = children_cache_rename();
+                                                                        fs_cache_reload(&mut cache, &parent).await;
+                                                                        children_cache_rename.set(cache);
+                                                                        if is_dir_rename {
+                                                                            expanded_rename.with_mut(|set| {
+                                                                                set.remove(&old);
+                                                                                set.insert(new_path.clone());
+                                                                            });
+                                                                        }
+                                                                        selected_path_rename.set(Some(new_path.clone()));
+                                                                        selected_paths_rename.set(HashSet::from([new_path]));
+                                                                        renaming_path_rename.set(None);
+                                                                        rename_draft_rename.set(String::new());
                                                                     }
-                                                                    selected_path.set(Some(new_path.clone()));
-                                                                    selected_paths.set(HashSet::from([new_path]));
-                                                                    renaming_path.set(None);
-                                                                    rename_draft.set(String::new());
-
+                                                                    Err(err) => toast_rename.error(err),
                                                                 }
-                                                                Err(err) => toast.error(err),
-                                                            }
+                                                            });
                                                         },
                                                         onblur: move |_| {
                                                             // 菜单关闭 / 强制 focus 可能抢焦点；等两帧后再判断是否真的离开。
@@ -1838,9 +2084,22 @@ pub fn SidebarFileExplorer(
                                                                 }
                                                             });
                                                             if opening {
-                                                                children_cache.with_mut(|cache| {
-                                                                    reload_dir_on_expand(cache, &path_toggle);
-                                                                });
+                                                                #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+                                                                {
+                                                                    children_cache.with_mut(|cache| {
+                                                                        reload_dir_on_expand(cache, &path_toggle);
+                                                                    });
+                                                                }
+                                                                #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+                                                                {
+                                                                    let mut cc_toggle = children_cache.clone();
+                                                                    let path_toggle_async = path_toggle.clone();
+                                                                    spawn(async move {
+                                                                        let mut cache = cc_toggle();
+                                                                        reload_dir_on_expand(&mut cache, &path_toggle_async).await;
+                                                                        cc_toggle.set(cache);
+                                                                    });
+                                                                }
                                                             }
                                                         } else {
                                                             on_open_file.call(path_sel.clone());
@@ -2315,19 +2574,34 @@ pub fn SidebarFileExplorer(
                                                     break;
                                                 }
                                             }
-                                            children_cache.with_mut(|cache| {
-                                                fs_cache_reload(cache, &dest);
-                                                if clip.cut {
-                                                    for src in &clip.paths {
-                                                        if let Some(parent) = Path::new(src).parent() {
-                                                            fs_cache_reload(
-                                                                cache,
-                                                                &parent.to_string_lossy(),
-                                                            );
+                                            #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+                                            {
+                                                children_cache.with_mut(|cache| {
+                                                    // native 下直调 desktop 同步文件 API
+                                                    use crate::desktop::files::list_dir;
+                                                    let refresh = |cache: &mut HashMap<String, Result<Vec<FsEntryDto>, String>>, dir: &str| {
+                                                        if let Ok(entries) = list_dir(Path::new(dir)) {
+                                                            let dto_list: Vec<FsEntryDto> = entries
+                                                                .into_iter()
+                                                                .map(|e| FsEntryDto {
+                                                                    name: e.name,
+                                                                    path: e.path,
+                                                                    is_dir: e.is_dir,
+                                                                })
+                                                                .collect();
+                                                            cache.insert(dir.to_string(), Ok(dto_list));
+                                                        }
+                                                    };
+                                                    refresh(cache, &dest);
+                                                    if clip.cut {
+                                                        for src in &clip.paths {
+                                                            if let Some(parent) = Path::new(src).parent() {
+                                                                refresh(cache, &parent.to_string_lossy());
+                                                            }
                                                         }
                                                     }
-                                                }
-                                            });
+                                                });
+                                            }
                                             if clip.cut {
                                                 file_clipboard.set(None);
                                             }
@@ -2406,6 +2680,11 @@ pub fn SidebarFileExplorer(
                                 onclick: {
                                     let targets = delete_targets.clone();
                                     let root = root.clone();
+                                    let mut expanded_del = expanded.clone();
+                                    let mut selected_paths_del = selected_paths.clone();
+                                    let mut selected_path_del = selected_path.clone();
+                                    let mut children_cache_del = children_cache.clone();
+                                    let toast_del = toast.clone();
                                     move |_| {
                                         ctx_menu.set(None);
                                         if targets.is_empty() {
@@ -2415,57 +2694,60 @@ pub fn SidebarFileExplorer(
                                             return;
                                         }
                                         let ordered = fs_order_delete_paths(&targets);
-                                        let mut parents = HashSet::<String>::new();
-                                        let mut err: Option<String> = None;
-                                        for path in &ordered {
-                                            match fs_delete(path) {
-                                                Ok(()) => {
-                                                    if let Some(parent) = Path::new(path).parent() {
-                                                        parents.insert(
-                                                            parent.to_string_lossy().into_owned(),
-                                                        );
-                                                    } else {
-                                                        parents.insert(root.clone());
+                                        let root_for_spawn = root.clone();
+                                        spawn(async move {
+                                            let mut parents = HashSet::<String>::new();
+                                            let mut err: Option<String> = None;
+                                            for path in &ordered {
+                                                match fs_delete(path).await {
+                                                    Ok(()) => {
+                                                        if let Some(parent) = Path::new(path).parent() {
+                                                            parents.insert(
+                                                                parent.to_string_lossy().into_owned(),
+                                                            );
+                                                        } else {
+                                                            parents.insert(root_for_spawn.clone());
+                                                        }
+                                                        expanded_del.with_mut(|set| {
+                                                            set.remove(path);
+                                                        });
+                                                        selected_paths_del.with_mut(|set| {
+                                                            set.remove(path);
+                                                        });
+                                                        if selected_path_del().as_deref()
+                                                            == Some(path.as_str())
+                                                        {
+                                                            selected_path_del.set(None);
+                                                        }
                                                     }
-                                                    expanded.with_mut(|set| {
-                                                        set.remove(path);
-                                                    });
-                                                    selected_paths.with_mut(|set| {
-                                                        set.remove(path);
-                                                    });
-                                                    if selected_path().as_deref()
-                                                        == Some(path.as_str())
-                                                    {
-                                                        selected_path.set(None);
+                                                    Err(e) => {
+                                                        err = Some(e);
+                                                        break;
                                                     }
-                                                }
-                                                Err(e) => {
-                                                    err = Some(e);
-                                                    break;
                                                 }
                                             }
-                                        }
-                                        children_cache.with_mut(|cache| {
+                                            let mut cache = children_cache_del();
                                             for parent in &parents {
-                                                fs_cache_reload(cache, parent);
+                                                fs_cache_reload(&mut cache, parent).await;
                                             }
                                             if parents.is_empty() {
-                                                fs_cache_reload(cache, &root);
+                                                fs_cache_reload(&mut cache, &root_for_spawn).await;
+                                            }
+                                            children_cache_del.set(cache);
+                                            if selected_paths_del().is_empty() {
+                                                selected_path_del.set(None);
+                                            } else if selected_path_del()
+                                                .as_ref()
+                                                .is_none_or(|p| !selected_paths_del().contains(p))
+                                            {
+                                                selected_path_del.set(
+                                                    selected_paths_del().iter().next().cloned(),
+                                                );
+                                            }
+                                            if let Some(e) = err {
+                                                toast_del.error(e);
                                             }
                                         });
-                                        if selected_paths().is_empty() {
-                                            selected_path.set(None);
-                                        } else if selected_path()
-                                            .as_ref()
-                                            .is_none_or(|p| !selected_paths().contains(p))
-                                        {
-                                            selected_path.set(
-                                                selected_paths().iter().next().cloned(),
-                                            );
-                                        }
-                                        if let Some(e) = err {
-                                            toast.error(e);
-                                        }
                                     }
                                 },
                                 "{delete_label}"
@@ -2477,7 +2759,7 @@ pub fn SidebarFileExplorer(
         }
     }
 }
-fn file_editor_try_save(
+async fn file_editor_try_save(
     path: &str,
     drafts: Signal<HashMap<String, String>>,
     mut baselines: Signal<HashMap<String, String>>,
@@ -2487,7 +2769,7 @@ fn file_editor_try_save(
     let Some(body) = drafts().get(path).cloned() else {
         return;
     };
-    match fs_write_text(path, &body) {
+    match fs_write_text(path, &body).await {
         Ok(()) => {
             baselines.with_mut(|m| {
                 m.insert(path.to_string(), body);
@@ -3015,24 +3297,30 @@ pub fn FileEditorPane(
             if drafts().contains_key(&path) || load_errors().contains_key(&path) {
                 return;
             }
-            match fs_read_text(&path) {
-                Ok(content) => {
-                    drafts.with_mut(|m| {
-                        m.insert(path.clone(), content.clone());
-                    });
-                    baselines.with_mut(|m| {
-                        m.insert(path.clone(), content);
-                    });
-                    load_errors.with_mut(|m| {
-                        m.remove(&path);
-                    });
+            let path_clone = path.clone();
+            let mut drafts_sig = drafts.clone();
+            let mut baselines_sig = baselines.clone();
+            let mut load_errors_sig = load_errors.clone();
+            spawn(async move {
+                match fs_read_text(&path_clone).await {
+                    Ok(content) => {
+                        drafts_sig.with_mut(|m| {
+                            m.insert(path_clone.clone(), content.clone());
+                        });
+                        baselines_sig.with_mut(|m| {
+                            m.insert(path_clone.clone(), content);
+                        });
+                        load_errors_sig.with_mut(|m| {
+                            m.remove(&path_clone);
+                        });
+                    }
+                    Err(err) => {
+                        load_errors_sig.with_mut(|m| {
+                            m.insert(path_clone.clone(), err);
+                        });
+                    }
                 }
-                Err(err) => {
-                    load_errors.with_mut(|m| {
-                        m.insert(path.clone(), err);
-                    });
-                }
-            }
+            });
         }
     });
 
@@ -3114,13 +3402,20 @@ pub fn FileEditorPane(
             onkeydown: move |e: KeyboardEvent| {
                 if is_save_shortcut(&e) {
                     e.prevent_default();
-                    file_editor_try_save(
-                        &path_save,
-                        drafts,
-                        baselines,
-                        dirty,
-                        save_notice,
-                    );
+                    let drafts_sig = drafts.clone();
+                    let baselines_sig = baselines.clone();
+                    let dirty_sig = dirty.clone();
+                    let save_notice_sig = save_notice.clone();
+                    let path_save_clone = path_save.clone();
+                    spawn(async move {
+                        file_editor_try_save(
+                            &path_save_clone,
+                            drafts_sig,
+                            baselines_sig,
+                            dirty_sig,
+                            save_notice_sig,
+                        ).await;
+                    });
                     return;
                 }
                 if is_find_shortcut(&e) {
@@ -3684,12 +3979,22 @@ fn line_number_at_needle(haystack: &str, needle: &str) -> Option<u32> {
 }
 
 /// 尝试用磁盘文件定位片段起始行号（优先 old，其次 new）；失败则从 1 起。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 fn snippet_start_line(path: &str, old_text: &str, new_text: &str) -> u32 {
-    let Ok(content) = fs_read_text(path) else {
+    // 组件渲染阶段不能 await；native 下直接调同步文件 API（绕过 async fs_read_text 包装）
+    let Ok(content) = crate::desktop::files::read_text_file(Path::new(path)) else {
         return 1;
     };
     line_number_at_needle(&content, old_text)
         .or_else(|| line_number_at_needle(&content, new_text))
+        .unwrap_or(1)
+}
+
+#[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+fn snippet_start_line(_path: &str, old_text: &str, new_text: &str) -> u32 {
+    // Web 端：不读磁盘，直接用 draft 内容（old/new_text）
+    line_number_at_needle(old_text, old_text)
+        .or_else(|| line_number_at_needle(new_text, old_text))
         .unwrap_or(1)
 }
 
@@ -3945,7 +4250,15 @@ pub fn FileMdPreviewPane(
         if let Some(err) = load_errors().get(&path_key).cloned() {
             return Err(err);
         }
-        fs_read_text(&path_key)
+        // use_memo 不能 await：native 直调同步 API，wasm 下等 use_effect 异步加载 drafts
+        #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+        {
+            crate::desktop::files::read_text_file(Path::new(&path_key))
+        }
+        #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+        {
+            Err("Web 端文件尚未加载。".into())
+        }
     });
 
     rsx! {

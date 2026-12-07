@@ -36,6 +36,9 @@ COPY dist/server/${TARGETARCH}/server /work/server
 # 核心是 cdylib，shared/src/ffi.rs 按 current_exe() 所在目录查找 → 必须与 server 同级。
 COPY dist/server/${TARGETARCH}/libpusa_core.so /work/libpusa_core.so
 COPY skills /work/skills
+# 用户插件目录：`PUSA_EXTENSIONS_DIR` 默认解析为 `${PUSA_DATA_DIR}/extensions`；
+# 由 compose / 安装脚本把宿主机 `~/.local/share/pusa/extensions` 挂到这里。
+RUN mkdir -p /work/data/extensions
 # 单镜像：前端静态站 + Caddy 配置 + 同时拉起两个进程的入口。
 COPY dist/server/web/ /usr/share/caddy/
 COPY docker/Caddyfile /etc/caddy/Caddyfile

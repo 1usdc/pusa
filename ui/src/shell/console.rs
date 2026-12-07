@@ -104,7 +104,7 @@ use crate::shell::style::{
     SKILLS_SEARCH_ICON, SKILLS_SEARCH_INPUT, SKILLS_SKEL_DESC, SKILLS_SKEL_TITLE, SKILLS_STATE,
     SKILLS_STATIONS, SKILLS_STATION_BTN, SKILLS_TITLE, SKILLS_TOGGLE, SKILLS_TOGGLE_BTN,
     SKILL_CARD_ICON, SKILL_INSTALLED_BTN, SKILL_INSTALL_BTN, SKILL_MARKET_META, SKILL_SOURCE,
-    TERMINAL_PANEL_HOST, WEB_TITLEBAR_FLOATING,
+    TERMINAL_PANEL_HOST,
 };
 
 // Web 专属标题栏/终端常量（native 版在 desktop/chrome.rs 与 desktop/terminal.rs）。
@@ -113,8 +113,8 @@ use crate::shell::style::{
     API_MODAL_CANCEL, API_MODAL_SUBMIT, AUTH_LABEL, TERMINAL_PANEL, TERMINAL_TOOLBAR,
     TERMINAL_TOOLBAR_ACTIONS, TERMINAL_TOOLBAR_BTN, TERMINAL_TOOLBAR_TITLE, TERMINAL_UNAVAILABLE,
     TERMINAL_UNAVAILABLE_HINT, WEB_TITLEBAR, WEB_TITLEBAR_ACTIONS, WEB_TITLEBAR_ACTIONS_END,
-    WEB_TITLEBAR_BTN, WEB_TITLEBAR_DOCK, WEB_TITLEBAR_ICON, WEB_TITLEBAR_REVEAL,
-    WEB_TITLEBAR_SPACER, WEB_TITLEBAR_SWITCH_ICON_OUTSIDE, WEB_TITLEBAR_SWITCH_WRAP,
+    WEB_TITLEBAR_BTN, WEB_TITLEBAR_ICON, WEB_TITLEBAR_SPACER,
+    WEB_TITLEBAR_SWITCH_ICON_OUTSIDE, WEB_TITLEBAR_SWITCH_WRAP, WEB_TITLEBAR_TOP,
 };
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 use crate::web::llm_config;
@@ -1732,9 +1732,32 @@ fn apply_created_extension_plugin(
         open.insert(extension_dir_s.clone());
     });
     fs_children_cache.with_mut(|cache| {
-        super::files::fs_cache_reload(cache, &root);
-        super::files::fs_cache_reload(cache, &extension_dir_s);
-        super::files::fs_cache_reload(cache, &plugin_path);
+        #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+        {
+            use crate::desktop::files::list_dir;
+            for dir in [&root, &extension_dir_s, &plugin_path] {
+                if let Ok(entries) = list_dir(Path::new(dir)) {
+                    cache.insert(
+                        dir.to_string(),
+                        Ok(entries
+                            .into_iter()
+                            .map(|e| super::files::FsEntryDto {
+                                name: e.name,
+                                path: e.path,
+                                is_dir: e.is_dir,
+                            })
+                            .collect()),
+                    );
+                }
+            }
+        }
+        #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+        {
+            // WASM: cache 预热由组件的 use_effect 异步完成，这里先标记 None 占位
+            for dir in [&root, &extension_dir_s, &plugin_path] {
+                cache.insert(dir.to_string(), Ok(Vec::new()));
+            }
+        }
     });
     fs_selected_path.set(Some(plugin_path.clone()));
     fs_section_open.set(true);
@@ -1892,7 +1915,29 @@ fn reveal_and_expand_workspace_dir(
             }
         });
         if opening {
-            super::files::fs_cache_reload(cache, &resolved);
+            #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+            {
+                use crate::desktop::files::list_dir;
+                use std::path::Path;
+                if let Ok(entries) = list_dir(Path::new(&resolved)) {
+                    cache.insert(
+                        resolved.clone(),
+                        Ok(entries
+                            .into_iter()
+                            .map(|e| super::files::FsEntryDto {
+                                name: e.name,
+                                path: e.path,
+                                is_dir: e.is_dir,
+                            })
+                            .collect()),
+                    );
+                }
+            }
+            #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+            {
+                // WASM: 标记为空，由组件 use_effect 异步拉取
+                cache.insert(resolved.clone(), Ok(Vec::new()));
+            }
         }
     });
     fs_selected_path.set(Some(resolved.clone()));
@@ -3698,11 +3743,11 @@ fn WebShellTitlebar(
     } else {
         "显示右边聊天栏"
     };
-    let titlebar_reveal_class = format!("{WEB_TITLEBAR_REVEAL} {WEB_TITLEBAR_DOCK}");
+    let titlebar_top_class = WEB_TITLEBAR_TOP;
     let open_browser = try_use_context::<super::browser::OpenBrowserTick>();
 
     rsx! {
-        div { class: "{titlebar_reveal_class}",
+        div { class: "{titlebar_top_class}",
             "data-pinned": !(sidebar_switch_on && chat_switch_on),
             "data-dock": true,
             div { class: WEB_TITLEBAR,
@@ -5335,9 +5380,24 @@ pub fn Console(
         String::new()
     };
 
+    let root_class = if cfg!(all(target_arch = "wasm32", feature = "web")) {
+        format!("{CONSOLE_ROOT} pt-[34px]")
+    } else {
+        CONSOLE_ROOT.to_string()
+    };
+
     rsx! {
+        WebShellTitlebar {
+            show_sidebar,
+            sidebar_width,
+            show_center,
+            show_terminal,
+            show_chat,
+            chat_history_open,
+            sidebar_shutting_down,
+        }
         div {
-            class: CONSOLE_ROOT,
+            class: root_class,
             "data-resizing": active_resize().is_some(),
             onkeydown: move |e: KeyboardEvent| {
                 if is_mod_char_shortcut(&e, "l") {
@@ -5539,20 +5599,6 @@ pub fn Console(
                 chat_resize_overshoot.set(0.0);
                 chat_history_drag_width.set(None);
             },
-            // Web：聊天栏收起后栏内标题栏不可点，在顶层放一条固定恢复条。
-            if !show_chat() {
-                div { class: WEB_TITLEBAR_FLOATING,
-                    WebShellTitlebar {
-                        show_sidebar,
-                        sidebar_width,
-                        show_center,
-                        show_terminal,
-                        show_chat,
-                        chat_history_open,
-                        sidebar_shutting_down,
-                    }
-                }
-            }
             aside { class: "{sidebar_class}", style: "{sidebar_width_style}",
                     div { class: "{SIDEBAR_SCROLL} scrollbar-hide",
                         nav { class: crate::shell::style::SIDEBAR_NAV,
@@ -7206,14 +7252,14 @@ pub fn Console(
                                                         {
                                                             let _ = persona::save_persona_remote(&text).await;
                                                         }
-                                                        persona_polish_hint.set(Some("人格设定已保存。".into()));
+                                                        toast.success("人格设定已保存");
                                                         role_error.set(None);
                                                     }
                                                     Err(e) => role_error.set(Some(e.to_string())),
                                                 }
                                             } else {
                                                 let _ = persona::save_persona_remote(&text).await;
-                                                persona_polish_hint.set(Some("人格设定已保存。".into()));
+                                                toast.success("人格设定已保存");
                                             }
                                         });
                                     },
@@ -7511,18 +7557,6 @@ pub fn Console(
                             active_resize.set(Some(ConsoleResizeKind::Chat));
                             last_pointer_x.set(Some(event.data.client_coordinates().x));
                         },
-                    }
-                }
-                // 聊天栏可见时标题栏嵌在栏内；隐藏时改由下方 floating 恢复入口渲染（仅 Web）。
-                if show_chat() {
-                    WebShellTitlebar {
-                        show_sidebar,
-                        sidebar_width,
-                        show_center,
-                        show_terminal,
-                        show_chat,
-                        chat_history_open,
-                        sidebar_shutting_down,
                     }
                 }
                 div { class: CHAT_WORKSPACE,

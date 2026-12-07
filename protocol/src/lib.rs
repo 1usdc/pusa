@@ -1087,6 +1087,25 @@ pub struct LiveAssetTradeHistoryDto {
 
 // ============ 账号密码登录与用户管理 ============
 
+/// 服务端全部可授权工具名，必须与 `pusa-core` 的 tool schema 保持一致。
+pub const ALL_TOOLS: &[&str] = &[
+    "Read",
+    "Write",
+    "Edit",
+    "Grep",
+    "Glob",
+    "semantic_search",
+    "exec_bash",
+    "search_skills",
+    "search_market_skills",
+    "install_skill",
+    "read_terminal_error",
+    "spawn_subagent",
+];
+
+/// 普通用户默认权限：只保留技能检索，不含文件浏览/搜索/写入与 shell。
+pub const DEFAULT_USER_TOOLS: &[&str] = &["search_skills", "search_market_skills"];
+
 /// 用户角色。只有 `Admin` 能访问 `/v1/admin/*`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -1132,6 +1151,9 @@ pub struct UserDto {
     pub role: UserRole,
     pub enabled: bool,
     pub created_at: i64,
+    /// 该用户被允许使用的工具名。管理员恒为全部工具。
+    #[serde(default)]
+    pub allowed_tools: Vec<String>,
 }
 
 /// 创建用户请求。密码留空时服务端生成随机密码，只在创建响应里返回一次。
@@ -1142,6 +1164,9 @@ pub struct UserCreateRequest {
     pub role: UserRole,
     #[serde(default)]
     pub password: Option<String>,
+    /// 不传则按默认普通用户权限；管理员恒为全部工具。
+    #[serde(default)]
+    pub allowed_tools: Option<Vec<String>>,
 }
 
 /// 创建用户响应。
@@ -1171,12 +1196,47 @@ pub struct UserListResponse {
     pub users: Vec<UserDto>,
 }
 
+/// 管理员配置某个用户允许使用的工具。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserToolsUpdateRequest {
+    #[serde(default)]
+    pub tools: Vec<String>,
+}
+
+/// 可授权工具目录。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AvailableToolsResponse {
+    pub tools: Vec<String>,
+    pub default_user_tools: Vec<String>,
+}
+
 /// `GET /v1/me` 响应；保留 `user` 字段兼容旧前端。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MeResponse {
     pub user: String,
     pub role: UserRole,
     pub is_admin: bool,
+}
+
+/// 服务端扫描到的本地插件（web 端「我的扩展」列表项）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalPluginDto {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub version: Option<String>,
+    pub language: Option<String>,
+    pub homepage: String,
+    pub icon_url: Option<String>,
+    /// manifest 声明 `can_daemon` 时为 true（web 端不管理常驻服务，仅作展示）。
+    pub can_daemon: bool,
+    pub daemon_port: Option<u16>,
+}
+
+/// 本地插件列表响应。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalPluginListResponse {
+    pub plugins: Vec<LocalPluginDto>,
 }
 
 /// 统一错误响应体。

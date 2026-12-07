@@ -58,11 +58,11 @@ echo "==> Docker 编译 ($IMAGE, $TRIPLE)"
 
 # 说明：镜像本身就是 amd64 linux-gnu，默认 target == 目标，无需 --target。
 # 若目标为 aarch64，则需镜像内具备对应交叉工具链（本脚本只覆盖同架构）。
+# 用非 login shell：bash -l 会重读 /etc/profile，丢掉镜像 PATH 里的 /usr/local/cargo/bin
 docker run --rm \
   -v "$ROOT":/work \
   -w /work/pusa-core \
   -e CARGO_TARGET_DIR=/work/pusa-core/target \
-  # 用非 login shell：bash -l 会重读 /etc/profile，丢掉镜像 PATH 里的 /usr/local/cargo/bin
   "$IMAGE" \
   bash -c '
     set -euo pipefail
@@ -72,6 +72,7 @@ docker run --rm \
     rustc -vV > /work/.tmp-rustc-info.txt
   '
 
+mkdir -p "$VENDOR"
 rm -f "$VENDOR/libpusa_core.so"
 mv -f "$ROOT/.tmp-libpusa_core.so" "$VENDOR/libpusa_core.so"
 write_pack_info "$(cat "$ROOT/.tmp-rustc-info.txt")"

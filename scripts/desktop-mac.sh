@@ -12,6 +12,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT}"
 
+# Tailwind：已装好 node_modules 就重新生成，否则用已提交的产物继续。
+if [[ -x node_modules/.bin/tailwindcss ]]; then
+  npx tailwindcss -i ui/assets/css/app.css -o ui/assets/css/styles.css --minify
+else
+  echo "warn: 缺少 node_modules/.bin/tailwindcss，跳过 Tailwind 生成（使用已提交的 ui/assets/css/styles.css）" >&2
+fi
+
 if [[ "$(uname -s)" != "Darwin" ]]; then
 	echo "❌ just desktop-mac 只能在 macOS 上跑" >&2
 	exit 1

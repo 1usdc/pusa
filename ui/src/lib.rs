@@ -18,36 +18,14 @@ mod web;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 pub(crate) mod desktop;
 
-/// 本机用户数据目录：Windows `%LOCALAPPDATA%\pusa`、macOS `~/Library/Application Support/pusa`。
-///
-/// 首次调用时把旧版 `AnotherClaw` 目录整体迁移过来（仅迁移一次），避免老用户的
-/// 数据库 / 插件 / 技能不可见。该旧目录名只在这里出现，用于兼容升级。
+/// 本机用户数据目录：Windows `%LOCALAPPDATA%\pusa`、macOS `~/Library/Application Support/pusa`、
+/// Linux `~/.local/share/pusa`。与 pusa-core 的用户态数据目录保持一致。
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 pub fn app_data_dir() -> std::path::PathBuf {
     use std::path::PathBuf;
-    use std::sync::Once;
-
-    static MIGRATE: Once = Once::new();
     let base = dirs::data_local_dir()
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let dir = base.join("pusa");
-    MIGRATE.call_once(|| {
-        let legacy = base.join("AnotherClaw");
-        if !dir.exists() && legacy.is_dir() {
-            match std::fs::rename(&legacy, &dir) {
-                Ok(()) => eprintln!(
-                    "pusa: 已迁移旧数据目录 {} → {}",
-                    legacy.display(),
-                    dir.display()
-                ),
-                Err(e) => eprintln!(
-                    "pusa: 旧数据目录迁移失败（{} → {}）: {e}",
-                    legacy.display(),
-                    dir.display()
-                ),
-            }
-        }
-    });
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
@@ -158,6 +136,8 @@ fn WebAppShell() -> Element {
     let _toast_ctx = use_init_toast_ctx();
     let mut me = use_signal(|| None::<protocol::MeResponse>);
     let mut auth_checked = use_signal(|| false);
+    let fs_enabled = use_signal(|| false);
+    use_context_provider(|| crate::shell::FsEnabledCtx(fs_enabled));
     let llm_models_refresh = use_signal(|| 0u32);
     use_context_provider(|| crate::shell::LlmModelsRefresh(llm_models_refresh));
 
@@ -166,10 +146,75 @@ fn WebAppShell() -> Element {
         if auth_checked() {
             return;
         }
+        let mut fs_enabled_eff = fs_enabled;
         spawn(async move {
             let identity = crate::web::auth::fetch_me().await;
-            me.set(identity);
+            me.set(identity.clone());
             auth_checked.set(true);
+
+            // 探测 Web 文件浏览器是否可用
+            let _ = web_sys::console::log_1(&"[pusa] probe_web_fs_available start".into());
+            // admin 或带 Read 权限的用户可以用
+            let ok = match &identity {
+                Some(me) => {
+                    if me.is_admin {
+                        match crate::web::fs_api::fs_list("/").await {
+                            Ok(_) => true,
+                            Err(e) => {
+                                let _ = web_sys::console::log_1(
+                                    &format!("[pusa] probe fs_list failed: {}", e).into(),
+                                );
+                                false
+                            }
+                        }
+                    } else {
+                        match crate::web::auth::fetch_available_tools().await {
+                            Ok(tools) => {
+                                let allowed: std::collections::HashSet<_> =
+                                    tools.tools.iter().cloned().collect();
+                                if !allowed.contains("Read") {
+                                    let _ = web_sys::console::log_1(
+                                        &"[pusa] probe: user missing Read tool".into(),
+                                    );
+                                    false
+                                } else {
+                                    match crate::web::fs_api::fs_list("/").await {
+                                        Ok(_) => true,
+                                        Err(e) => {
+                                            let _ = web_sys::console::log_1(
+                                                &format!("[pusa] probe fs_list failed: {}", e).into(),
+                                            );
+                                            false
+                                        }
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                let _ = web_sys::console::log_1(
+                                    &format!("[pusa] probe fetch_available_tools failed: {}", e).into(),
+                                );
+                                false
+                            }
+                        }
+                    }
+                }
+                None => {
+                    let _ = web_sys::console::log_1(
+                        &"[pusa] probe: no identity (not logged in)".into(),
+                    );
+                    false
+                }
+            };
+            if ok {
+                let _ = web_sys::console::log_1(
+                    &"[pusa] probe SUCCESS: enabling file browser".into(),
+                );
+                fs_enabled_eff.set(true);
+                // 同步更新 workspace root
+                use std::sync::OnceLock;
+                static ROOT: OnceLock<String> = OnceLock::new();
+                let _ = ROOT.set("/".to_string());
+            }
         });
     });
 

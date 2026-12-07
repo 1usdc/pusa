@@ -18,6 +18,16 @@ if (-not (Get-Command dx -ErrorAction SilentlyContinue)) {
     throw '未找到 dx，请先安装 dioxus-cli（版本与 CI 对齐：dx --version）'
 }
 
+# Tailwind：已装好 node_modules 就重新生成，否则用已提交的产物继续。
+$TailwindBin = Join-Path $Root 'node_modules\.bin\tailwindcss.cmd'
+if (Test-Path $TailwindBin) {
+    Push-Location $Root
+    & npx tailwindcss -i ui/assets/css/app.css -o ui/assets/css/styles.css --minify
+    Pop-Location
+} else {
+    Write-Warning '缺少 node_modules\.bin\tailwindcss，跳过 Tailwind 生成（使用已提交的 ui/assets/css/styles.css）'
+}
+
 Write-Host '== 1) 清空 desktop/dist =='
 if (Test-Path $Dist) { Remove-Item -Recurse -Force $Dist }
 New-Item -ItemType Directory -Force -Path $Dist | Out-Null

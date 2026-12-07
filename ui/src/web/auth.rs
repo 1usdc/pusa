@@ -68,9 +68,7 @@ pub fn token_clear() {}
 /// 服务端除 `/health` 与 `/v1/auth/login` 外的所有 `/v1/*` 路由都要求令牌；
 /// 任何新增的 web 请求都应经过这里，避免漏带导致 401。
 #[cfg(target_arch = "wasm32")]
-pub fn with_auth(
-    builder: gloo_net::http::RequestBuilder,
-) -> gloo_net::http::RequestBuilder {
+pub fn with_auth(builder: gloo_net::http::RequestBuilder) -> gloo_net::http::RequestBuilder {
     match token_get() {
         Some(tok) => builder.header("Authorization", &format!("Bearer {}", tok)),
         None => builder,
@@ -78,9 +76,7 @@ pub fn with_auth(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn with_auth(
-    builder: gloo_net::http::RequestBuilder,
-) -> gloo_net::http::RequestBuilder {
+pub fn with_auth(builder: gloo_net::http::RequestBuilder) -> gloo_net::http::RequestBuilder {
     builder
 }
 
@@ -100,9 +96,13 @@ pub fn session_store(token: &str) {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn api_url(path: &str) -> String {
+pub(crate) fn api_url(path: &str) -> String {
     let base = crate::chat::api_base_url();
-    format!("{}/{}", base.trim_end_matches('/'), path.trim_start_matches('/'))
+    format!(
+        "{}/{}",
+        base.trim_end_matches('/'),
+        path.trim_start_matches('/')
+    )
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -166,7 +166,10 @@ pub async fn fetch_me() -> Option<protocol::MeResponse> {
         return None;
     }
     let url = api_url("/v1/me");
-    let resp = with_auth(gloo_net::http::Request::get(&url)).send().await.ok()?;
+    let resp = with_auth(gloo_net::http::Request::get(&url))
+        .send()
+        .await
+        .ok()?;
     if resp.status() == 401 {
         token_clear();
         return None;
@@ -193,6 +196,41 @@ pub async fn fetch_users() -> Result<protocol::UserListResponse, String> {
 }
 
 #[cfg(target_arch = "wasm32")]
+pub async fn fetch_available_tools() -> Result<protocol::AvailableToolsResponse, String> {
+    let url = api_url("/v1/admin/tools");
+    let resp = with_auth(gloo_net::http::Request::get(&url))
+        .send()
+        .await
+        .map_err(|e| format!("无法连接服务器：{e}"))?;
+    if !resp.ok() {
+        return Err(error_message(resp).await);
+    }
+    resp.json::<protocol::AvailableToolsResponse>()
+        .await
+        .map_err(|e| format!("解析工具列表失败：{e}"))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub async fn set_user_tools(
+    username: &str,
+    tools: Vec<String>,
+) -> Result<protocol::UserDto, String> {
+    let url = api_url(&format!("/v1/admin/users/{username}/tools"));
+    let resp = with_auth(gloo_net::http::Request::put(&url))
+        .json(&protocol::UserToolsUpdateRequest { tools })
+        .map_err(|e| format!("无法构造请求：{e}"))?
+        .send()
+        .await
+        .map_err(|e| format!("无法连接服务器：{e}"))?;
+    if !resp.ok() {
+        return Err(error_message(resp).await);
+    }
+    resp.json::<protocol::UserDto>()
+        .await
+        .map_err(|e| format!("解析响应失败：{e}"))
+}
+
+#[cfg(target_arch = "wasm32")]
 pub async fn create_user(
     username: &str,
     role: protocol::UserRole,
@@ -204,6 +242,7 @@ pub async fn create_user(
             username: username.to_string(),
             role,
             password,
+            allowed_tools: None,
         })
         .map_err(|e| format!("无法构造请求：{e}"))?
         .send()
@@ -248,6 +287,24 @@ pub async fn reset_password(username: &str) -> Result<String, String> {
         .await
         .map_err(|e| format!("解析响应失败：{e}"))?;
     Ok(body.generated_password)
+}
+
+/// 读取服务器本地插件目录（由 server 扫描挂载的 extensions 目录）。
+#[cfg(target_arch = "wasm32")]
+pub async fn fetch_local_plugins() -> Result<Vec<protocol::LocalPluginDto>, String> {
+    let url = api_url("/v1/plugins/local");
+    let resp = with_auth(gloo_net::http::Request::get(&url))
+        .send()
+        .await
+        .map_err(|e| format!("无法连接服务器：{e}"))?;
+    if !resp.ok() {
+        return Err(error_message(resp).await);
+    }
+    let body: protocol::LocalPluginListResponse = resp
+        .json()
+        .await
+        .map_err(|e| format!("解析插件列表失败：{e}"))?;
+    Ok(body.plugins)
 }
 
 #[cfg(target_arch = "wasm32")]

@@ -143,7 +143,12 @@ pub fn SidebarSearchPanel(
     let mut replacing = use_signal(|| false);
     let mut scroll_top = use_signal(|| 0.0_f64);
 
-    if !super::files::fs_available() {
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    let fs_enabled_now = super::files::fs_available();
+    #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+    let fs_enabled_now = use_context::<crate::shell::FsEnabledCtx>().0();
+
+    if !fs_enabled_now {
         return rsx! {
             div { class: crate::shell::style::SEARCH_PANEL,
                 div { class: crate::shell::style::FILES_UNAVAILABLE,
@@ -1022,7 +1027,7 @@ fn replace_in_files(
         errors: Vec::new(),
     };
     for path in writable {
-        match super::files::fs_read_text(path) {
+        match crate::desktop::files::read_text_file(std::path::Path::new(path)) {
             Ok(old) => match replace_text(&old, req, replacement, preserve_case, path) {
                 Ok((new, n)) => {
                     if n == 0 || new == old {
@@ -1032,7 +1037,10 @@ fn replace_in_files(
                         done.errors.push(format!("{path}：替换结果为空，已跳过。"));
                         continue;
                     }
-                    match super::files::fs_write_text(path, &new) {
+                    match crate::desktop::files::write_text_file(
+                        std::path::Path::new(path),
+                        &new,
+                    ) {
                         Ok(()) => {
                             done.replaced += n;
                             done.written.push((path.clone(), new));
@@ -1799,7 +1807,7 @@ fn read_searchable_text(path: &Path) -> Option<String> {
     if !crate::desktop::files::is_probably_text(path) {
         return None;
     }
-    super::files::fs_read_text(&path.to_string_lossy()).ok()
+    crate::desktop::files::read_text_file(path).ok()
 }
 
 #[cfg(test)]

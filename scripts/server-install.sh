@@ -24,7 +24,6 @@
 set -euo pipefail
 
 DIR="/opt/pusa"
-USERS=""   # 默认走账号密码登录；仅在显式 --users 时生成兼容旧版的静态令牌
 TAG_ARG=""
 PORT_ARG=""
 PREFIX_ARG=""
@@ -37,7 +36,6 @@ LOCAL_IMAGE=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dir) DIR="${2:?}"; shift 2 ;;
-    --users) USERS="${2:?}"; shift 2 ;;
     --tag) TAG_ARG="${2:?}"; shift 2 ;;
     --port) PORT_ARG="${2:?}"; shift 2 ;;
     --prefix) PREFIX_ARG="${2:?}"; shift 2 ;;
@@ -120,23 +118,12 @@ PORT="${PORT_ARG:-8080}"
 PREFIX="${PREFIX_ARG:-uba9}"
 [[ "${PREFIX}" != "." && -n "${PREFIX}" ]] || PREFIX="uba9"
 
-if [[ ! -f .env ]]; then
-  TOKENS=""
-  [[ -n "${USERS}" ]] && info "兼容旧版：为 ${USERS} 生成静态令牌（新部署请用账号密码登录）"
-  if [[ -n "${USERS}" ]]; then
-  IFS=',' read -ra LIST <<< "${USERS}"
-  for u in "${LIST[@]}"; do
-    u="$(echo "${u}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')"
-    [[ -n "${u}" ]] || die "非法用户名（只允许 a-z0-9_-）"
-    if command -v openssl >/dev/null 2>&1; then
-      t="$(openssl rand -hex 24)"
-    else
-      t="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-    fi
-    TOKENS="${TOKENS}${TOKENS:+,}${u}:${t}"
-  done
-  fi
+# 用户插件目录：Docker 以只读方式挂到容器，server 扫描它给 web 端「我的扩展」。
+plugin_dir="${HOME}/.local/share/pusa/extensions"
+mkdir -p "${plugin_dir}"
+[[ -f "${plugin_dir}/.gitkeep" ]] || : > "${plugin_dir}/.gitkeep"
 
+if [[ ! -f .env ]]; then
   OPENAI_KEY="${OPENAI_API_KEY:-}"
   if [[ -z "${OPENAI_KEY}" ]] && (( SKIP_OPENAI == 0 )) && [[ -t 0 ]]; then
     read -r -p "OPENAI_API_KEY（回车跳过，之后可在 .env 里补）： " OPENAI_KEY || true
@@ -145,14 +132,11 @@ if [[ ! -f .env ]]; then
   umask 077
   cat > .env <<EOF
 # Pusa 部署配置（权限 600，不要提交到 git）
-# 账号密码存在 ${DIR}/data/users.json（自动生成 admin + 随机密码，权限 600）；
-# PUSA_USERS 仅为兼容旧版静态令牌，留空即可。
+# 账号密码存在 ${DIR}/data/users.json（自动生成 admin + 随机密码，权限 600）。
 PUSA_PLATFORM=${PLATFORM}
 IMAGE_TAG=${TAG}
 PUSA_PORT=${PORT}
 PUSA_IMAGE_SERVER=${PREFIX}/pusa-server
-PUSA_USERS=${TOKENS}
-PUSA_DISABLED_TOOLS=exec_bash
 OPENAI_API_KEY=${OPENAI_KEY}
 RUST_LOG=info
 EOF
@@ -190,13 +174,15 @@ services:
       # 账号密码存 /work/data/users.json（首次启动自动生成 admin + 随机密码，600）
       PUSA_ADMIN_PASSWORD: "${PUSA_ADMIN_PASSWORD:-}"
       PUSA_SESSION_TTL_SECS: "${PUSA_SESSION_TTL_SECS:-86400}"
-      PUSA_USERS: "${PUSA_USERS}"
-      PUSA_DISABLED_TOOLS: "${PUSA_DISABLED_TOOLS:-exec_bash}"
+      # Web 文件浏览器 jail 根目录（默认 "/" = 整个服务器文件系统）
+      PUSA_FS_ROOT: "${PUSA_FS_ROOT:-/}"
       OPENAI_API_KEY: "${OPENAI_API_KEY}"
       RUST_LOG: "${RUST_LOG:-info}"
     volumes:
       # 每员工一个 sqlite：./data/<user>/pusa.db
       - ./data:/work/data
+      # 用户插件目录：宿主机 Linux ~/.local/share/pusa/extensions（只读）。
+      - ${HOME}/.local/share/pusa/extensions:/work/data/extensions:ro
       # 不挂 ./skills：技能已烤进镜像，挂一个空目录会把镜像内技能全部遮住。
     # 单镜像：Caddy 监听 80，API 只在容器内 8500。
     ports:
@@ -282,15 +268,6 @@ echo " 登录方式：打开上面的地址，用账号密码登录（默认管�
 echo " 初始密码：服务端首次启动时随机生成，忘记后查看 ${DIR}/data/users.json（权限 600）。"
 echo " 如需新增用户：登录后在右上角「用户管理」里添加或重置密码。"
 echo
-if [[ -n "$(env_get PUSA_USERS)" ]]; then
-  echo " 兼容旧版静态令牌（不建议使用）："
-  IFS=',' read -ra TS <<< "$(env_get PUSA_USERS)"
-  for kv in "${TS[@]}"; do
-    [[ -n "${kv}" ]] || continue
-    printf '   %-8s http://%s:%s/?token=%s\n' "${kv%%:*}" "${HOST_IP}" "${PORT}" "${kv#*:}"
-  done
-  echo
-fi
 echo " 数据目录： ${DIR}/data/<用户名>/pusa.db"
 echo " 配置文件： ${DIR}/.env（600）；用户账号：${DIR}/data/users.json（600）"
 echo " 日志：     docker logs -f pusa-server"

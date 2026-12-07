@@ -1,0 +1,10 @@
+triple=x86_64-unknown-linux-gnu
+lib=libpusa_core.so
+packed_at=20261206T125428Z
+rustc 1.96.1 (31fca3adb 2026-06-26)
+binary: rustc
+commit-hash: 31fca3adb283cc9dfd56b49cdee9a96eb9c96ffd
+commit-date: 2026-06-26
+host: aarch64-unknown-linux-gnu
+release: 1.96.1
+LLVM version: 22.1.2

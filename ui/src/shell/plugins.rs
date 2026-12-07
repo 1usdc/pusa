@@ -220,7 +220,42 @@ async fn fetch_list_items(source: PluginListSource) -> Result<Vec<PluginCard>, S
     }
 }
 
-#[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+async fn fetch_list_items(source: PluginListSource) -> Result<Vec<PluginCard>, String> {
+    match source {
+        PluginListSource::Market => run_openvsx_search(String::new()).await,
+        PluginListSource::Installed => {
+            let plugins = crate::web::auth::fetch_local_plugins().await?;
+            Ok(plugins
+                .into_iter()
+                .map(|p| PluginCard {
+                    install_key: format!("local:{}", p.id),
+                    id: p.id,
+                    name: p.name,
+                    description: p.description,
+                    source_label: "服务器本地".to_string(),
+                    language: p.language,
+                    stars: None,
+                    mentions: None,
+                    homepage: p.homepage,
+                    git_url: String::new(),
+                    installed: true,
+                    highlight_priority: false,
+                    version: p.version,
+                    icon_url: p.icon_url,
+                    daemon: p.can_daemon,
+                    daemon_port: p.daemon_port,
+                    daemon_url: None,
+                })
+                .collect())
+        }
+    }
+}
+
+#[cfg(not(any(
+    all(feature = "native", not(target_arch = "wasm32")),
+    all(target_arch = "wasm32", feature = "web")
+)))]
 async fn fetch_list_items(source: PluginListSource) -> Result<Vec<PluginCard>, String> {
     match source {
         PluginListSource::Market => run_openvsx_search(String::new()).await,
@@ -467,11 +502,13 @@ fn card_to_item(card: &PluginCard) -> crate::desktop::plugins::PluginItem {
         highlight_priority: card.highlight_priority,
         version: card.version.clone(),
         icon_url: card.icon_url.clone(),
-        daemon: card.daemon.then(|| crate::desktop::plugins::PluginDaemonSpec {
-            port: card.daemon_port,
-            health_check: None,
-            args: Vec::new(),
-        }),
+        daemon: card
+            .daemon
+            .then(|| crate::desktop::plugins::PluginDaemonSpec {
+                port: card.daemon_port,
+                health_check: None,
+                args: Vec::new(),
+            }),
     }
 }
 

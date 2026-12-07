@@ -38,3 +38,9 @@ pub use status_bar::StatusBar;
 /// 状态栏「项目名」弹窗选中的待打开项目路径；由 [`Console`] 监听并完成文件树 / 标签页刷新。
 #[derive(Clone, Copy)]
 pub struct OpenProjectPath(pub dioxus::prelude::Signal<String>);
+
+/// Web 端文件浏览器是否可用（Signal）。由 WebAppShell probe `/v1/fs/list` 成功后 set true。
+/// 组件用 `use_context::<FsEnabledCtx>().0()` 读取；值变化自动触发 re-render。
+/// Native 端不会注入此 ctx（`fs_available()` 始终返回 true），但结构体定义对所有 target 可见避免 cfg 条件分裂。
+#[derive(Clone, Copy)]
+pub struct FsEnabledCtx(pub dioxus::prelude::Signal<bool>);

@@ -8,7 +8,7 @@ use argon2::password_hash::{
     rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
 };
 use argon2::Argon2;
-use protocol::{UserDto, UserRole};
+use protocol::{UserDto, UserRole, ALL_TOOLS, DEFAULT_USER_TOOLS};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -72,6 +72,36 @@ fn validate_password(password: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 只接受已知工具名，拒绝未知项，避免前端绕过白名单。
+fn normalize_allowed_tools(raw: Option<&[String]>) -> anyhow::Result<Option<Vec<String>>> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let mut out = Vec::with_capacity(raw.len());
+    for tool in raw {
+        let trimmed = tool.trim();
+        if !ALL_TOOLS.iter().any(|known| *known == trimmed) {
+            return Err(anyhow!("invalid_tool"));
+        }
+        if !out.iter().any(|t| t == trimmed) {
+            out.push(trimmed.to_string());
+        }
+    }
+    Ok(Some(out))
+}
+
+fn effective_allowed_tools(role: UserRole, stored: Option<&Vec<String>>) -> Vec<String> {
+    if role.is_admin() {
+        return ALL_TOOLS.iter().map(|t| (*t).to_string()).collect();
+    }
+    stored.cloned().unwrap_or_else(|| {
+        DEFAULT_USER_TOOLS
+            .iter()
+            .map(|t| (*t).to_string())
+            .collect()
+    })
+}
+
 /// 用户名与租户目录名共用同一套白名单，杜绝 `../` 穿越。
 pub fn normalize_username(raw: &str) -> anyhow::Result<String> {
     let u = raw.trim().to_ascii_lowercase();
@@ -94,6 +124,9 @@ pub struct UserRecord {
     pub role: UserRole,
     pub enabled: bool,
     pub created_at: i64,
+    /// 允许使用的工具白名单；None 表示按默认普通用户权限。管理员恒为全部工具。
+    #[serde(default)]
+    pub allowed_tools: Option<Vec<String>>,
     /// 运行时由 `password` 计算，不落盘。
     #[serde(skip)]
     pub password_hash: String,
@@ -106,6 +139,7 @@ impl UserRecord {
             role: self.role,
             enabled: self.enabled,
             created_at: self.created_at,
+            allowed_tools: effective_allowed_tools(self.role, self.allowed_tools.as_ref()),
         }
     }
 }
@@ -142,6 +176,12 @@ impl UserStore {
             if u.password.trim().is_empty() {
                 return Err(anyhow!("用户 {} 的 password 为空", u.username));
             }
+            if u.role.is_admin() {
+                u.allowed_tools = None;
+            } else {
+                u.allowed_tools = normalize_allowed_tools(u.allowed_tools.as_deref())
+                    .with_context(|| format!("用户 {} 的工具权限配置非法", u.username))?;
+            }
             u.password_hash = hash_password(&u.password)?;
         }
 
@@ -156,6 +196,7 @@ impl UserStore {
                 role: UserRole::Admin,
                 enabled: true,
                 created_at: now_secs(),
+                allowed_tools: None,
                 password_hash: hash_password(&password)?,
             });
             new_admin_password = Some(password);
@@ -168,16 +209,16 @@ impl UserStore {
         store.persist()?;
         if let Some(password) = new_admin_password {
             info!("已创建默认管理员 admin，初始密码：{}", password);
-            info!("忘记密码可在服务器查看 {}（权限 0600）", store.path.display());
+            info!(
+                "忘记密码可在服务器查看 {}（权限 0600）",
+                store.path.display()
+            );
         }
         Ok(store)
     }
 
     fn persist(&self) -> anyhow::Result<()> {
-        let users = self
-            .users
-            .lock()
-            .map_err(|_| anyhow!("用户存储锁已损坏"))?;
+        let users = self.users.lock().map_err(|_| anyhow!("用户存储锁已损坏"))?;
         let json = serde_json::to_string_pretty(&UserFile {
             version: 2,
             users: users.clone(),
@@ -191,13 +232,11 @@ impl UserStore {
 
     pub fn authenticate(&self, username: &str, password: &str) -> Option<UserRecord> {
         let users = self.users.lock().ok()?;
-        let user = users
-            .iter()
-            .find(|u| u.username == username && u.enabled)?;
+        let user = users.iter().find(|u| u.username == username && u.enabled)?;
         verify_password(password, &user.password_hash).then(|| user.clone())
     }
 
-    /// 静态令牌对应的用户也在这里查角色，方便旧部署平滑迁移到管理后台。
+    /// 按用户名查用户记录（用于鉴权时核对角色 / 启用状态）。
     pub fn find(&self, username: &str) -> Option<UserRecord> {
         let users = self.users.lock().ok()?;
         users.iter().find(|u| u.username == username).cloned()
@@ -216,15 +255,14 @@ impl UserStore {
         raw_username: &str,
         role: UserRole,
         password: Option<String>,
+        allowed_tools: Option<&[String]>,
     ) -> anyhow::Result<(UserDto, String)> {
         let username = normalize_username(raw_username)?;
         let password = password.unwrap_or_else(generate_password);
         validate_password(&password)?;
+        let allowed_tools = normalize_allowed_tools(allowed_tools)?;
         let hash = hash_password(&password)?;
-        let mut users = self
-            .users
-            .lock()
-            .map_err(|_| anyhow!("用户存储锁已损坏"))?;
+        let mut users = self.users.lock().map_err(|_| anyhow!("用户存储锁已损坏"))?;
         if users.iter().any(|u| u.username == username) {
             return Err(anyhow!("user_exists"));
         }
@@ -234,6 +272,7 @@ impl UserStore {
             role,
             enabled: true,
             created_at: now_secs(),
+            allowed_tools,
             password_hash: hash,
         };
         let dto = record.dto();
@@ -244,10 +283,7 @@ impl UserStore {
     }
 
     pub fn delete(&self, username: &str) -> anyhow::Result<()> {
-        let mut users = self
-            .users
-            .lock()
-            .map_err(|_| anyhow!("用户存储锁已损坏"))?;
+        let mut users = self.users.lock().map_err(|_| anyhow!("用户存储锁已损坏"))?;
         let idx = users
             .iter()
             .position(|u| u.username == username)
@@ -266,18 +302,11 @@ impl UserStore {
         self.persist()
     }
 
-    pub fn set_password(
-        &self,
-        username: &str,
-        password: Option<String>,
-    ) -> anyhow::Result<String> {
+    pub fn set_password(&self, username: &str, password: Option<String>) -> anyhow::Result<String> {
         let password = password.unwrap_or_else(generate_password);
         validate_password(&password)?;
         let hash = hash_password(&password)?;
-        let mut users = self
-            .users
-            .lock()
-            .map_err(|_| anyhow!("用户存储锁已损坏"))?;
+        let mut users = self.users.lock().map_err(|_| anyhow!("用户存储锁已损坏"))?;
         let user = users
             .iter_mut()
             .find(|u| u.username == username)
@@ -290,10 +319,7 @@ impl UserStore {
     }
 
     pub fn set_enabled(&self, username: &str, enabled: bool) -> anyhow::Result<()> {
-        let mut users = self
-            .users
-            .lock()
-            .map_err(|_| anyhow!("用户存储锁已损坏"))?;
+        let mut users = self.users.lock().map_err(|_| anyhow!("用户存储锁已损坏"))?;
         let idx = users
             .iter()
             .position(|u| u.username == username)
@@ -311,6 +337,41 @@ impl UserStore {
         users[idx].enabled = enabled;
         drop(users);
         self.persist()
+    }
+
+    /// 管理员修改普通用户的工具白名单。管理员角色恒为全量，忽略该项。
+    pub fn set_allowed_tools(
+        &self,
+        username: &str,
+        tools: Option<&[String]>,
+    ) -> anyhow::Result<UserDto> {
+        let tools = normalize_allowed_tools(tools)?;
+        let mut users = self.users.lock().map_err(|_| anyhow!("用户存储锁已损坏"))?;
+        let user = users
+            .iter_mut()
+            .find(|u| u.username == username)
+            .ok_or_else(|| anyhow!("user_not_found"))?;
+        user.allowed_tools = if user.role.is_admin() { None } else { tools };
+        let dto = user.dto();
+        drop(users);
+        self.persist()?;
+        Ok(dto)
+    }
+
+    /// 计算该身份需要禁用的工具：管理员为空，普通用户为全集减去白名单。
+    pub fn disabled_tools_for(&self, role: UserRole, username: &str) -> Vec<String> {
+        if role.is_admin() {
+            return Vec::new();
+        }
+        let allowed = self
+            .find(username)
+            .map(|u| effective_allowed_tools(u.role, u.allowed_tools.as_ref()))
+            .unwrap_or_else(|| effective_allowed_tools(UserRole::User, None));
+        ALL_TOOLS
+            .iter()
+            .filter(|tool| !allowed.iter().any(|a| a == **tool))
+            .map(|tool| (*tool).to_string())
+            .collect()
     }
 }
 
@@ -414,17 +475,12 @@ impl SessionStore {
         let now = Instant::now();
         [
             (ip.to_string(), MAX_FAILED_ATTEMPTS_PER_IP),
-            (
-                format!("{ip}|{username}"),
-                MAX_FAILED_ATTEMPTS_PER_ACCOUNT,
-            ),
+            (format!("{ip}|{username}"), MAX_FAILED_ATTEMPTS_PER_ACCOUNT),
         ]
         .iter()
         .filter_map(|(key, max_attempts)| {
             let attempt = failed.get(key)?;
-            let elapsed = now
-                .saturating_duration_since(attempt.first_at)
-                .as_secs();
+            let elapsed = now.saturating_duration_since(attempt.first_at).as_secs();
             (attempt.count >= *max_attempts && elapsed < LOCKOUT_SECS)
                 .then_some(LOCKOUT_SECS - elapsed)
         })
@@ -439,14 +495,11 @@ impl SessionStore {
         };
         let now = Instant::now();
         for key in [ip.to_string(), format!("{ip}|{username}")] {
-            let attempt = failed
-                .entry(key)
-                .or_insert(FailedAttempt { count: 0, first_at: now });
-            if now
-                .saturating_duration_since(attempt.first_at)
-                .as_secs()
-                >= LOCKOUT_SECS
-            {
+            let attempt = failed.entry(key).or_insert(FailedAttempt {
+                count: 0,
+                first_at: now,
+            });
+            if now.saturating_duration_since(attempt.first_at).as_secs() >= LOCKOUT_SECS {
                 attempt.count = 0;
                 attempt.first_at = now;
             }
@@ -486,5 +539,77 @@ mod tests {
         assert_eq!(normalize_username("  Alice  ").unwrap(), "alice");
         assert!(normalize_username("../etc/passwd").is_err());
         assert!(normalize_username("a b").is_err());
+    }
+
+    fn temp_users_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("pusa-auth-tools-{tag}-{}.json", std::process::id()))
+    }
+
+    #[test]
+    fn admin_has_all_tools_and_user_defaults_are_restrictive() {
+        let path = temp_users_path("default");
+        let _ = std::fs::remove_file(&path);
+        let store = UserStore::load(path.clone(), Some("AdminPass123!")).unwrap();
+
+        assert!(store
+            .disabled_tools_for(UserRole::Admin, "admin")
+            .is_empty());
+
+        let (dto, _) = store
+            .create(
+                "alice",
+                UserRole::User,
+                Some("UserPass123!".to_string()),
+                None,
+            )
+            .unwrap();
+        assert_eq!(dto.allowed_tools, DEFAULT_USER_TOOLS);
+
+        let disabled = store.disabled_tools_for(UserRole::User, "alice");
+        for tool in [
+            "Read",
+            "Write",
+            "Edit",
+            "Grep",
+            "Glob",
+            "semantic_search",
+            "exec_bash",
+        ] {
+            assert!(
+                disabled.iter().any(|t| t == tool),
+                "default user should not have {tool}"
+            );
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn admin_can_configure_user_tools() {
+        let path = temp_users_path("update");
+        let _ = std::fs::remove_file(&path);
+        let store = UserStore::load(path.clone(), Some("AdminPass123!")).unwrap();
+        store
+            .create(
+                "alice",
+                UserRole::User,
+                Some("UserPass123!".to_string()),
+                None,
+            )
+            .unwrap();
+
+        let tools = vec!["Read".to_string(), "Grep".to_string()];
+        let dto = store.set_allowed_tools("alice", Some(&tools)).unwrap();
+        assert_eq!(dto.allowed_tools, tools);
+
+        let disabled = store.disabled_tools_for(UserRole::User, "alice");
+        assert!(!disabled.iter().any(|t| t == "Read"));
+        assert!(!disabled.iter().any(|t| t == "Grep"));
+        assert!(disabled.iter().any(|t| t == "Glob"));
+        assert!(disabled.iter().any(|t| t == "exec_bash"));
+
+        assert!(store
+            .set_allowed_tools("alice", Some(&["Bogus".to_string()]))
+            .is_err());
+        let _ = std::fs::remove_file(path);
     }
 }

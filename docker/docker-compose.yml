@@ -23,15 +23,17 @@ services:
       # 可选：指定 admin 初始密码与会话有效期（秒）。
       PUSA_ADMIN_PASSWORD: "${PUSA_ADMIN_PASSWORD:-}"
       PUSA_SESSION_TTL_SECS: "${PUSA_SESSION_TTL_SECS:-86400}"
-      # 兼容旧版静态令牌 alice:tokenA,bob:tokenB；通常留空。
-      PUSA_USERS: "${PUSA_USERS:-}"
-      # 无沙箱部署默认关掉任意命令执行；需要时改成空串再自行隔离。
-      PUSA_DISABLED_TOOLS: "${PUSA_DISABLED_TOOLS:-exec_bash}"
+      # Web 文件浏览器 jail 根目录；默认 "/" = 整个服务器文件系统（admin 可任意读写）。
+      # 生产环境强烈建议设成 "/home" 或指定子目录，防止公网账号误读敏感文件。
+      PUSA_FS_ROOT: "${PUSA_FS_ROOT:-/}"
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
       RUST_LOG: "${RUST_LOG:-info}"
     volumes:
       - ../data:/work/data
       - ../skills:/work/skills
+      # 用户插件目录：宿主机 Linux `~/.local/share/pusa/extensions`（macOS 桌面版路径不同）。
+      # 容器内由 server 的 PUSA_EXTENSIONS_DIR（默认 /work/data/extensions）扫描。
+      - ${PUSA_EXTENSIONS_HOST_DIR:-${HOME}/.local/share/pusa/extensions}:/work/data/extensions:ro
     # 单镜像：Caddy 监听 80，API 只在容器内 8500。
     ports:
       - "${PUSA_PORT:-8080}:80"

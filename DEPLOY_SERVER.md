@@ -35,7 +35,7 @@ PLATFORMS=linux/amd64 just build-server  # 只构建指定架构（很少需要�
 | `PUSA_AUTH_DISABLED` | **不要设** | `1` 时关闭全部认证，仅限本机开发 |
 | `PUSA_WEB_DIR` | 否 | 前端目录（默认 `./web`）；不存在则只提供 API |
 | `OPENAI_API_KEY` | 否 | 服务端统一持有，前端不再传 key |
-| `PUSA_DISABLED_TOOLS` | 否 | **默认 `exec_bash`**。schema 不下发 + 分派处硬拦，客户端无法解禁 |
+| `PUSA_DISABLED_TOOLS` | 否 | 兼容旧的部署级禁用（逗号分隔）；默认留空，工具权限改由管理员后台按用户配置 |
 | `BIND_ADDR` | 否 | 默认 `127.0.0.1:8500`；容器内用 `0.0.0.0:8500` |
 | `DATABASE_PATH` | **不要设** | 单库兼容开关；一旦设置会退回所有人共用一个库，租户隔离失效 |
 
@@ -198,8 +198,9 @@ location /v1/ {
 
 - **数据**：中间件按会话解析用户 → `data/<user>/pusa.db`。用户名只允许 `[a-z0-9_-]`，
   防止 `../` 跳出数据根目录。
-- **工具**：默认禁 `exec_bash`。注意 `Read/Write/Edit` 仍作用于**容器内工作目录**，
-  要彻底隔离请追加：`PUSA_DISABLED_TOOLS=exec_bash,Write,Edit`。
+- **工具**：不再全局禁用 `exec_bash`；管理员在后台按用户勾选白名单。管理员恒为全部工具，
+  普通用户默认只有 `search_skills` / `search_market_skills`，文件浏览、文件内容搜索、
+  写入与 shell 默认全部关闭。服务端在分派前按登录用户合并禁用清单，客户端无法解禁。
 - **认证**：密码用 Argon2id 哈希，明文只存 0600 的 `users.json`；会话令牌为 32 字节随机数，
   默认 24 小时过期。同一 IP 或「IP+账号」连续失败 5 次锁定 15 分钟；登录失败不区分
   「用户不存在」与「密码错误」，避免账号枚举。所有响应带 `nosniff` / `DENY` /

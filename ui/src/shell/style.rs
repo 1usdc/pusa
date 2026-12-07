@@ -1234,7 +1234,10 @@ pub(crate) const NATIVE_RESIZE_SW: &str = "bottom-0 left-0 w-[12px] h-[12px] cur
 /// 顶部恢复条（悬浮时可下探；`data-pinned` 常驻展开）。
 pub(crate) const WEB_TITLEBAR_REVEAL: &str = "group/tbr fixed top-0 left-0 right-0 w-full h-[10px] z-[999] border-b border-primary-2 hover:h-[40px] data-[pinned=true]:h-[40px] before:[content:''] before:absolute before:top-0 before:left-0 before:w-[280px] before:h-[4px] before:bg-[linear-gradient(90deg,var(--ac-color-93c5fd99)_0%,transparent_100%)] before:transition-[opacity,height,background] before:duration-[0.18s] before:ease-in-out dark:border-b-transparent dark:after:[content:''] dark:after:absolute dark:after:left-0 dark:after:right-0 dark:after:bottom-0 dark:after:h-px dark:after:z-[6] dark:after:pointer-events-none dark:after:opacity-[var(--ac-sand-opacity)] dark:after:bg-[var(--ac-sand-grad-x)]";
 
-/// 聊天栏内停靠形态。
+/// 常驻顶栏（移到页面顶部后用此样式；无悬浮、无 hover 动画、无装饰渐变）。
+pub(crate) const WEB_TITLEBAR_TOP: &str = "group/tbr fixed top-0 left-0 right-0 w-full h-[34px] z-[999] border-b border-primary-2 dark:border-b-[#2e2e33] before:hidden";
+
+/// 聊天栏内停靠形态（不再使用，保留兼容）。
 pub(crate) const WEB_TITLEBAR_DOCK: &str = "relative! top-auto! left-auto! right-auto! w-full h-auto! min-h-[34px] z-[12] shrink-0 hover:h-auto! dark:before:hidden";
 
 /// 顶层悬浮恢复条（覆盖在内容上方，仅自身可点）。

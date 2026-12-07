@@ -15,6 +15,8 @@ pub mod auth;
 #[cfg(feature = "web")]
 pub mod admin;
 #[cfg(feature = "web")]
+pub mod fs_api;
+#[cfg(feature = "web")]
 pub mod login;
 #[cfg(feature = "web")]
 pub mod llm_config;
