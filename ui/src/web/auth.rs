@@ -22,14 +22,22 @@ pub fn token_get() -> Option<String> {
         {
             let tok = tok.to_string();
             let _ = storage.set_item("pusa_auth_token", &tok);
-            // 把 token 从地址栏去掉，避免被截图/日志/Referer 带出去。
+            // 只把 token 从地址栏去掉，避免被截图/日志/Referer 带出去；
+            // 其它参数（如深链 ?path=）必须保留，否则一次性登录链接无法同时导航。
             if let Ok(history) = w.history() {
-                if let Ok(path) = w.location().pathname() {
-                    let _ = history.replace_state_with_url(
-                        &wasm_bindgen::JsValue::NULL,
-                        "",
-                        Some(&path),
-                    );
+                if let (Ok(path), Ok(search)) = (w.location().pathname(), w.location().search()) {
+                    let rest: Vec<&str> = search
+                        .trim_start_matches('?')
+                        .split('&')
+                        .filter(|kv| !kv.is_empty() && !kv.starts_with("token="))
+                        .collect();
+                    let url = if rest.is_empty() {
+                        path
+                    } else {
+                        format!("{path}?{}", rest.join("&"))
+                    };
+                    let _ =
+                        history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&url));
                 }
             }
             return Some(tok);
@@ -305,6 +313,66 @@ pub async fn fetch_local_plugins() -> Result<Vec<protocol::LocalPluginDto>, Stri
         .await
         .map_err(|e| format!("解析插件列表失败：{e}"))?;
     Ok(body.plugins)
+}
+
+/// 申请插件 UI 短票据：服务端写入 HttpOnly Cookie，返回同源代理 URL。
+#[cfg(target_arch = "wasm32")]
+pub async fn plugin_access(plugin_id: &str) -> Result<protocol::PluginAccessResponse, String> {
+    let url = api_url(&format!("/v1/plugins/{plugin_id}/access"));
+    let resp = with_auth(gloo_net::http::Request::post(&url))
+        .send()
+        .await
+        .map_err(|e| format!("无法连接服务器：{e}"))?;
+    if !resp.ok() {
+        return Err(error_message(resp).await);
+    }
+    resp.json::<protocol::PluginAccessResponse>()
+        .await
+        .map_err(|e| format!("解析响应失败：{e}"))
+}
+
+// ———————————————————— 插件常驻服务（daemon）API ————————————————————
+
+/// 启动插件常驻服务（admin-only）。
+#[cfg(target_arch = "wasm32")]
+pub async fn plugin_daemon_start(plugin_id: &str) -> Result<serde_json::Value, String> {
+    let url = api_url(&format!("/v1/plugins/{plugin_id}/daemon/start"));
+    let resp = with_auth(gloo_net::http::Request::post(&url))
+        .send()
+        .await
+        .map_err(|e| format!("无法连接服务器：{e}"))?;
+    if !resp.ok() {
+        return Err(error_message(resp).await);
+    }
+    resp.json().await.map_err(|e| format!("解析响应失败：{e}"))
+}
+
+/// 停止插件常驻服务（admin-only）。
+#[cfg(target_arch = "wasm32")]
+pub async fn plugin_daemon_stop(plugin_id: &str) -> Result<serde_json::Value, String> {
+    let url = api_url(&format!("/v1/plugins/{plugin_id}/daemon/stop"));
+    let resp = with_auth(gloo_net::http::Request::post(&url))
+        .send()
+        .await
+        .map_err(|e| format!("无法连接服务器：{e}"))?;
+    if !resp.ok() {
+        return Err(error_message(resp).await);
+    }
+    resp.json().await.map_err(|e| format!("解析响应失败：{e}"))
+}
+
+/// 查询插件常驻服务运行状态（admin-only）。
+#[cfg(target_arch = "wasm32")]
+pub async fn plugin_daemon_status(plugin_id: &str) -> Result<serde_json::Value, String> {
+    let url = api_url(&format!("/v1/plugins/{plugin_id}/daemon/status"));
+    let resp = with_auth(gloo_net::http::Request::get(&url))
+        .send()
+        .await
+        .map_err(|e| format!("无法连接服务器：{e}"))?;
+    if !resp.ok() {
+        return Err(error_message(resp).await);
+    }
+    resp.json().await.map_err(|e| format!("解析响应失败：{e}"))
 }
 
 #[cfg(target_arch = "wasm32")]

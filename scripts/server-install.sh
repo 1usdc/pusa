@@ -91,6 +91,9 @@ fi
 docker info >/dev/null 2>&1 || die "Docker 守护进程不可用（没启动，或当前用户无权限）。试试：sudo systemctl start docker"
 docker compose version >/dev/null 2>&1 || die "缺少 docker compose v2 插件。Debian/Ubuntu：apt install docker-compose-plugin"
 
+# Pusa / factory-erp-db / factory-erp-ai 三个容器共用的外部网络。
+docker network inspect pusa-net >/dev/null 2>&1 || docker network create pusa-net
+
 # —— 目录 ——
 mkdir -p "${DIR}/data"
 cd "${DIR}"
@@ -118,6 +121,13 @@ PORT="${PORT_ARG:-8080}"
 PREFIX="${PREFIX_ARG:-uba9}"
 [[ "${PREFIX}" != "." && -n "${PREFIX}" ]] || PREFIX="uba9"
 
+# 插件服务凭证：升级时沿用旧值，首次安装生成随机值。
+# 用于 server 发现 / 调用插件 MCP 工具时的双向校验。
+PLUGIN_SERVICE_TOKEN="$(env_get PUSA_PLUGIN_SERVICE_TOKEN)"
+if [[ -z "${PLUGIN_SERVICE_TOKEN}" ]]; then
+  PLUGIN_SERVICE_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))' 2>/dev/null || openssl rand -hex 32)"
+fi
+
 # 用户插件目录：Docker 以只读方式挂到容器，server 扫描它给 web 端「我的扩展」。
 plugin_dir="${HOME}/.local/share/pusa/extensions"
 mkdir -p "${plugin_dir}"
@@ -138,6 +148,16 @@ IMAGE_TAG=${TAG}
 PUSA_PORT=${PORT}
 PUSA_IMAGE_SERVER=${PREFIX}/pusa-server
 OPENAI_API_KEY=${OPENAI_KEY}
+OPENAI_BASE_URL=${OPENAI_BASE_URL:-}
+# 工厂 ERP 插件容器直连 SQL Server；需与数据库 .env 的 MSSQL_SA_PASSWORD 一致。
+PUSA_ERP_SA_PASSWORD=FactoryErp@2026
+# Pusa 插件代理允许的上游主机名（manifest 不能指定白名单外的 host）。
+PUSA_PLUGIN_UPSTREAM_HOSTS=factory-erp-ai
+# 插件服务凭证：只标识插件，不携带用户身份。
+PUSA_PLUGIN_SERVICE_TOKEN=${PLUGIN_SERVICE_TOKEN}
+PUSA_PLUGIN_SERVICE_TOKENS=factory-erp-ai:${PLUGIN_SERVICE_TOKEN}
+# sudo 下 HOME 可能不是实际用户时，显式指定插件目录。
+PUSA_EXTENSIONS_HOST_DIR=${PUSA_EXTENSIONS_HOST_DIR:-}
 RUST_LOG=info
 EOF
   umask 022
@@ -157,6 +177,13 @@ set_env PUSA_PLATFORM "${PLATFORM}"
 set_env IMAGE_TAG "${TAG}"
 set_env PUSA_PORT "${PORT}"
 set_env PUSA_IMAGE_SERVER "${PREFIX}/pusa-server"
+set_env OPENAI_BASE_URL "${OPENAI_BASE_URL:-}"
+set_env PUSA_ERP_SA_PASSWORD "${PUSA_ERP_SA_PASSWORD:-FactoryErp@2026}"
+set_env PUSA_PLUGIN_UPSTREAM_HOSTS "${PUSA_PLUGIN_UPSTREAM_HOSTS:-factory-erp-ai}"
+set_env PUSA_PLUGIN_SERVICE_TOKEN "${PLUGIN_SERVICE_TOKEN}"
+# 已有自定义多插件列表时不覆盖；首次安装写入当前插件。
+grep -q '^PUSA_PLUGIN_SERVICE_TOKENS=' .env || set_env PUSA_PLUGIN_SERVICE_TOKENS "factory-erp-ai:${PLUGIN_SERVICE_TOKEN}"
+set_env PUSA_EXTENSIONS_HOST_DIR "${PUSA_EXTENSIONS_HOST_DIR:-}"
 
 # —— compose（内嵌，避免服务器上没有仓库文件）——
 # 与 docker/docker-compose.yml 保持等价，改动需两份同步。
@@ -177,13 +204,19 @@ services:
       # Web 文件浏览器 jail 根目录（默认 "/" = 整个服务器文件系统）
       PUSA_FS_ROOT: "${PUSA_FS_ROOT:-/}"
       OPENAI_API_KEY: "${OPENAI_API_KEY}"
+      OPENAI_BASE_URL: "${OPENAI_BASE_URL:-}"
       RUST_LOG: "${RUST_LOG:-info}"
+      PUSA_PLUGIN_UPSTREAM_HOSTS: "${PUSA_PLUGIN_UPSTREAM_HOSTS:-factory-erp-ai}"
+      PUSA_PLUGIN_SERVICE_TOKENS: "${PUSA_PLUGIN_SERVICE_TOKENS:-}"
     volumes:
       # 每员工一个 sqlite：./data/<user>/pusa.db
       - ./data:/work/data
       # 用户插件目录：宿主机 Linux ~/.local/share/pusa/extensions（只读）。
-      - ${HOME}/.local/share/pusa/extensions:/work/data/extensions:ro
+      # 可用 PUSA_EXTENSIONS_HOST_DIR 覆盖（例如 sudo 下 HOME 不是实际用户时）。
+      - ${PUSA_EXTENSIONS_HOST_DIR:-${HOME}/.local/share/pusa/extensions}:/work/data/extensions:ro
       # 不挂 ./skills：技能已烤进镜像，挂一个空目录会把镜像内技能全部遮住。
+    networks:
+      - pusa-net
     # 单镜像：Caddy 监听 80，API 只在容器内 8500。
     ports:
       - "${PUSA_PORT}:80"
@@ -196,6 +229,37 @@ services:
       timeout: 4s
       retries: 5
       start_period: 20s
+
+  # 制造业 ERP 插件：独立容器，和 pusa-server / factory-erp-db 共用 pusa-net。
+  # 源码来自宿主机用户插件目录（just upload 上传）。
+  # 只暴露容器内 18402 给 pusa-net；外部必须经 Pusa 登录后走 /v1/plugins/:id/ui/*。
+  factory-erp-ai:
+    build:
+      context: ${PUSA_EXTENSIONS_HOST_DIR:-${HOME}/.local/share/pusa/extensions}/factory-erp-ai
+      dockerfile: docker/Dockerfile
+    image: "factory-erp-ai:local"
+    platform: "linux/amd64"
+    container_name: factory-erp-ai
+    restart: unless-stopped
+    environment:
+      PUSA_PLUGIN_PORT: "18402"
+      PUSA_PUBLIC_BASE_PATH: "/v1/plugins/factory-erp-ai/ui"
+      PUSA_ERP_DB_HOST: "factory-erp-db"
+      PUSA_ERP_DB_PORT: "1433"
+      PUSA_ERP_SA_PASSWORD: "${PUSA_ERP_SA_PASSWORD:-FactoryErp@2026}"
+      PUSA_PLUGIN_SERVICE_TOKEN: "${PUSA_PLUGIN_SERVICE_TOKEN:-}"
+    volumes:
+      - ${PUSA_EXTENSIONS_HOST_DIR:-${HOME}/.local/share/pusa/extensions}/factory-erp-ai:/app:ro
+    expose:
+      - "18402"
+    networks:
+      - pusa-net
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18402/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+      start_period: 10s
 
   watchtower:
     image: containrrr/watchtower:1.7.1
@@ -210,6 +274,10 @@ services:
       WATCHTOWER_LABEL_ENABLE: "true"
       WATCHTOWER_ROLLING_RESTART: "true"
     restart: unless-stopped
+
+networks:
+  pusa-net:
+    external: true
 YAML
 
 if [[ -n "${LOCAL_IMAGE}" ]]; then
@@ -230,9 +298,9 @@ info "启动 / 重启"
 # 老版本是双容器；先删掉旧 web，避免它占用 ${PORT} 导致新容器起不来。
 docker rm -f pusa-web >/dev/null 2>&1 || true
 if (( WATCHTOWER )); then
-  docker compose --profile autoupdate up -d --remove-orphans
+  docker compose --profile autoupdate up -d --build --remove-orphans
 else
-  docker compose up -d --remove-orphans
+  docker compose up -d --build --remove-orphans
 fi
 
 # —— 等待 server healthy ——
@@ -263,6 +331,7 @@ HOST_IP="$( (hostname -I 2>/dev/null || true) | awk '{print $1}')"
 echo
 echo "————————————————————————————————————————"
 echo " Pusa 已就绪： http://${HOST_IP}:${PORT}"
+echo " ERP 插件：   登录后从「我的扩展」打开，或访问 http://${HOST_IP}:${PORT}/v1/plugins/factory-erp-ai/ui/"
 echo
 echo " 登录方式：打开上面的地址，用账号密码登录（默认管理员 admin）。"
 echo " 初始密码：服务端首次启动时随机生成，忘记后查看 ${DIR}/data/users.json（权限 600）。"

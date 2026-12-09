@@ -122,15 +122,17 @@ fn WebAppShell() -> Element {
     use crate::shell::toast::{use_init_toast_ctx, ToastViewport};
     use crate::web::settings::WebSettingsPage;
 
-    let show_sidebar = use_signal(|| true);
-    let show_center = use_signal(|| true);
-    let show_terminal = use_signal(|| false);
-    let show_chat = use_signal(|| true);
-    let chat_history_open = use_signal(|| false);
+    let mut show_sidebar = use_signal(|| true);
+    let mut show_center = use_signal(|| true);
+    let mut show_terminal = use_signal(|| false);
+    let mut show_chat = use_signal(|| true);
+    let mut chat_history_open = use_signal(|| false);
     let active_file_path = use_signal(|| None::<String>);
     let active_role_name = use_signal(String::new);
-    let show_settings_modal = use_signal(|| false);
+    let mut show_settings_modal = use_signal(|| false);
     let mut show_admin = use_signal(|| false);
+    let mut settings_section =
+        use_signal(|| crate::shell::settings_page::SettingsSection::ModelSettings);
     let developer_mode = use_signal(crate::shell::dev_mode::load);
     // 必须在子组件首次 `use_toast()` 之前调用：把全局 toast ctx 注入到 Dioxus context。
     let _toast_ctx = use_init_toast_ctx();
@@ -238,6 +240,100 @@ fn WebAppShell() -> Element {
     let open_project_path = use_signal(String::new);
     use_context_provider(|| crate::shell::OpenProjectPath(open_project_path));
 
+    // `?path=` 深链：登录后应用一次，之后窗口显隐变化同步回地址栏。
+    let mut deeplink_request = use_signal(|| None::<crate::web::deeplink::DeepLink>);
+    let mut deeplink_tick = use_signal(|| 0u64);
+    let mut deeplink_path_text = use_signal(|| "/console".to_string());
+    let mut deeplink_applied = use_signal(|| false);
+    let apply_deeplink = EventHandler::new(move |link: crate::web::deeplink::DeepLink| {
+        if let Some(v) = link.w.sidebar {
+            show_sidebar.set(v);
+        }
+        if let Some(v) = link.w.center {
+            show_center.set(v);
+        }
+        if let Some(v) = link.w.chat {
+            show_chat.set(v);
+        }
+        if let Some(v) = link.w.terminal {
+            show_terminal.set(v);
+        }
+        if let Some(v) = link.w.history {
+            chat_history_open.set(v);
+        }
+        let is_settings = link.p == "settings";
+        let is_admin = link.p == "admin" && me().as_ref().is_some_and(|m| m.is_admin);
+        if is_settings {
+            if let Some(section) = link.s.as_deref() {
+                settings_section.set(match section {
+                    "general" => crate::shell::settings_page::SettingsSection::General,
+                    "about" => crate::shell::settings_page::SettingsSection::About,
+                    _ => crate::shell::settings_page::SettingsSection::ModelSettings,
+                });
+            }
+        }
+        show_settings_modal.set(is_settings);
+        show_admin.set(is_admin);
+        deeplink_path_text.set(crate::web::deeplink::to_path(&link));
+        crate::web::deeplink::write_to_url(&link);
+        deeplink_request.set(Some(link));
+        deeplink_tick.set(deeplink_tick() + 1);
+    });
+    use_context_provider(|| crate::web::WebDeepLinkCtx {
+        request: deeplink_request,
+        tick: deeplink_tick,
+        path_text: deeplink_path_text,
+        apply: apply_deeplink.clone(),
+    });
+    use_effect({
+        let apply = apply_deeplink.clone();
+        move || {
+            if !auth_checked() || me().is_none() || deeplink_applied() {
+                return;
+            }
+            deeplink_applied.set(true);
+            if let Some(link) = crate::web::deeplink::read_from_url() {
+                apply.call(link);
+            }
+        }
+    });
+    use_effect(move || {
+        if !deeplink_applied() {
+            return;
+        }
+        let mut base = crate::web::deeplink::parse_input(&deeplink_path_text())
+            .unwrap_or_else(crate::web::deeplink::DeepLink::console);
+        let page = if show_settings_modal() {
+            "settings"
+        } else if show_admin() {
+            "admin"
+        } else {
+            "console"
+        };
+        if page == "settings" {
+            base.p = "settings".to_string();
+            base.s = Some(match settings_section() {
+                crate::shell::settings_page::SettingsSection::General => "general".to_string(),
+                crate::shell::settings_page::SettingsSection::ModelSettings => {
+                    "model".to_string()
+                }
+                crate::shell::settings_page::SettingsSection::About => "about".to_string(),
+            });
+        }
+        let link = crate::web::deeplink::DeepLink {
+            p: page.to_string(),
+            w: crate::web::deeplink::WindowFlags {
+                sidebar: Some(show_sidebar()),
+                center: Some(show_center()),
+                chat: Some(show_chat()),
+                terminal: Some(show_terminal()),
+                history: Some(chat_history_open()),
+            },
+            ..base
+        };
+        crate::web::deeplink::write_to_url(&link);
+    });
+
     rsx! {
         document::Title { "Pusa" }
         {native_host_shell_style()}
@@ -288,7 +384,10 @@ fn WebAppShell() -> Element {
                     }
                     StatusBar { show_terminal, active_file_path, active_role_name }
                     if show_settings_modal() {
-                        WebSettingsPage { show_settings_modal }
+                        WebSettingsPage {
+                            show_settings_modal,
+                            section: settings_section,
+                        }
                     }
                     if show_admin() {
                         crate::web::admin::AdminPage {

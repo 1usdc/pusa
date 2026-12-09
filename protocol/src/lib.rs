@@ -68,6 +68,32 @@ impl ChatTurnMode {
     }
 }
 
+/// 插件暴露给 Agent 的 MCP 工具描述。
+/// `endpoint` / `plugin_id` / `tool` 仅用于服务端 core 内部调用，客户端不可信。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatMcpToolDto {
+    /// 传给模型的函数名，形如 `mcp__factory-erp-ai__panelize`。
+    pub name: String,
+    pub description: String,
+    #[serde(rename = "inputSchema")]
+    pub input_schema: serde_json::Value,
+    pub plugin_id: String,
+    pub endpoint: String,
+    /// 插件 MCP 服务里的真实工具名。
+    pub tool: String,
+}
+
+/// 本轮可用的 MCP 工具上下文。服务端覆盖客户端传值，用户身份由会话解析。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ChatMcpContext {
+    pub user: String,
+    #[serde(default)]
+    pub tools: Vec<ChatMcpToolDto>,
+    /// 当前预览的插件 id；仅用于提示模型优先使用该插件的工具，由服务端校验后填充。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred_plugin_id: Option<String>,
+}
+
 /// 客户端发起一轮补全（可附带历史与系统提示）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatTurnRequest {
@@ -97,6 +123,12 @@ pub struct ChatTurnRequest {
     /// 服务端会以自身策略覆盖客户端传值，客户端无法借此重新开启。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled_tools: Option<Vec<String>>,
+    /// 服务端发现的插件 MCP 工具；客户端传值会被服务器覆盖，不能自行注入工具。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<ChatMcpContext>,
+    /// 当前正在预览的插件 id。只是提示，服务端校验后才生效。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_plugin_id: Option<String>,
     /// 客户端幂等键：同一 `(conversation_id, client_turn_id)` 只允许创建一条 run。
     /// 重试同一轮时带上同一个值，core 会拒绝重复建 run 并回 `TurnRejected{duplicate_turn}`。
     /// 缺省为 `None`（旧客户端不传，按「不做幂等」处理）。
@@ -1231,6 +1263,39 @@ pub struct LocalPluginDto {
     /// manifest 声明 `can_daemon` 时为 true（web 端不管理常驻服务，仅作展示）。
     pub can_daemon: bool,
     pub daemon_port: Option<u16>,
+    /// manifest 声明经 Pusa 代理访问时，给出同源 UI 入口；未声明时为 None。
+    #[serde(default)]
+    pub proxy_url: Option<String>,
+}
+
+/// 预览插件时给 UI 展示的 MCP 能力摘要；不含 endpoint / 服务凭证。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginPreviewMcpDto {
+    /// ready / disabled / unauthorized / unavailable / unreachable
+    pub status: String,
+    #[serde(default)]
+    pub tools: Vec<PluginPreviewToolDto>,
+    #[serde(default)]
+    pub message: String,
+}
+
+/// 预览面板展示用工具描述，字段名与 MCP tools/list 对齐。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginPreviewToolDto {
+    pub name: String,
+    pub tool: String,
+    pub description: String,
+    #[serde(rename = "inputSchema")]
+    pub input_schema: serde_json::Value,
+}
+
+/// `POST /v1/plugins/:id/access` 响应：短票据已写入 HttpOnly Cookie，返回可直接打开的 URL。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginAccessResponse {
+    pub url: String,
+    pub expires_in: u64,
+    #[serde(default)]
+    pub mcp: PluginPreviewMcpDto,
 }
 
 /// 本地插件列表响应。
@@ -1390,6 +1455,8 @@ mod tests {
             disable_tools: true,
             terminal_scrollback: None,
             disabled_tools: None,
+            mcp: None,
+            preview_plugin_id: None,
             client_turn_id: None,
         };
         let json = serde_json::to_string(&req).unwrap();

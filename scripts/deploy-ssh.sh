@@ -43,6 +43,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT}"
 
 ACTION="${1:-deploy}"
+MODE="${2:-${MODE:-full}}"
 HOST="${HOST:-}"
 DIR="${DIR:-}"
 SSH_OPTS="${SSH_OPTS:-}"
@@ -77,6 +78,24 @@ dotenv_get() {
 [[ -n "${PREFIX:-}" ]] || PREFIX="$(dotenv_get DOCKERHUB_NAMESPACE)"
 [[ -n "${TAG:-}"    ]] || TAG="$(dotenv_get TAG)"
 [[ -n "${PORT:-}"   ]] || PORT="$(dotenv_get PUSA_PORT)"
+[[ -n "${PUSA_ERP_SA_PASSWORD:-}" ]] || PUSA_ERP_SA_PASSWORD="$(dotenv_get PUSA_ERP_SA_PASSWORD)"
+PUSA_ERP_SA_PASSWORD="${PUSA_ERP_SA_PASSWORD:-FactoryErp@2026}"
+[[ -n "${PUSA_EXTENSIONS_HOST_DIR:-}" ]] || PUSA_EXTENSIONS_HOST_DIR="$(dotenv_get PUSA_EXTENSIONS_HOST_DIR)"
+[[ -n "${PUSA_PLUGIN_UPSTREAM_HOSTS:-}" ]] || PUSA_PLUGIN_UPSTREAM_HOSTS="$(dotenv_get PUSA_PLUGIN_UPSTREAM_HOSTS)"
+PUSA_PLUGIN_UPSTREAM_HOSTS="${PUSA_PLUGIN_UPSTREAM_HOSTS:-factory-erp-ai}"
+[[ -n "${PUSA_PLUGIN_SERVICE_TOKEN:-}" ]] || PUSA_PLUGIN_SERVICE_TOKEN="$(dotenv_get PUSA_PLUGIN_SERVICE_TOKEN)"
+[[ -n "${PUSA_PLUGIN_SERVICE_TOKENS:-}" ]] || PUSA_PLUGIN_SERVICE_TOKENS="$(dotenv_get PUSA_PLUGIN_SERVICE_TOKENS)"
+# 只同步这一项密钥到远端 .env（不打印）；插件容器不会拿到它。
+[[ -n "${OPENAI_API_KEY:-}" ]] || OPENAI_API_KEY="$(dotenv_get OPENAI_API_KEY)"
+[[ -n "${OPENAI_BASE_URL:-}" ]] || OPENAI_BASE_URL="$(dotenv_get OPENAI_BASE_URL)"
+if [[ -z "${PUSA_PLUGIN_SERVICE_TOKEN}" ]]; then
+  PUSA_PLUGIN_SERVICE_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))' 2>/dev/null || openssl rand -hex 32)"
+  printf 'PUSA_PLUGIN_SERVICE_TOKEN=%s\n' "${PUSA_PLUGIN_SERVICE_TOKEN}" >> "${ROOT}/docker/.env"
+fi
+if [[ -z "${PUSA_PLUGIN_SERVICE_TOKENS}" ]]; then
+  PUSA_PLUGIN_SERVICE_TOKENS="factory-erp-ai:${PUSA_PLUGIN_SERVICE_TOKEN}"
+  printf 'PUSA_PLUGIN_SERVICE_TOKENS=%s\n' "${PUSA_PLUGIN_SERVICE_TOKENS}" >> "${ROOT}/docker/.env"
+fi
 DIR="${DIR:-/opt/pusa}"
 
 # scp 的端口参数是大写 -P（小写 -p 是"保留时间戳"），直接透传 SSH_OPTS 会把 "60044"
@@ -201,7 +220,9 @@ if [[ "${ACTION}" != "deploy" ]]; then
       exit 0 ;;
     up)
       info "重新拉起服务器上的现有镜像"
-      sshx "$(compose_cmd 'up -d --remove-orphans')"
+      sshx "${DK} network inspect pusa-net >/dev/null 2>&1 || ${DK} network create pusa-net" \
+        || die "无法创建共享网络 pusa-net"
+      sshx "$(compose_cmd 'up -d --build --remove-orphans')"
       exit 0 ;;
     *) die "未知动作 ${ACTION}（可用：deploy / up / status / logs）" ;;
   esac
@@ -244,7 +265,7 @@ sources_newer_than() {
 
 if [[ "${REBUILD:-0}" == "1" ]]; then
   info "强制构建（REBUILD=1）"
-  env -u PLATFORMS PLATFORM="linux/${ARCH}" SKIP_WEB="${SKIP_WEB:-0}" \
+  env -u PLATFORMS PLATFORM="linux/${ARCH}" SKIP_WEB="${SKIP_WEB:-0}" MODE="${MODE}" \
     bash scripts/build-server.sh
 elif [[ "${SKIP_BUILD:-0}" == "1" ]]; then
   info "跳过构建（SKIP_BUILD=1），复用 dist/server"
@@ -259,14 +280,38 @@ else
   env -u PLATFORMS \
     PLATFORM="linux/${ARCH}" \
     SKIP_WEB="${SKIP_WEB:-0}" \
+    MODE="${MODE}" \
     bash scripts/build-server.sh
 fi
 
 # —— 3. 本地构建单架构镜像（--load 到本机，不 push）——
+# 注意：仅“有同 tag 镜像”不足以复用——镜像可能比刚编出的 web/server 产物还旧。
+# 只有镜像创建时间不早于两个产物时才跳过构建，避免把旧 wasm 推上服务器。
 IMAGE="${IMAGE_SERVER}:${TAG}"
+REUSE_IMAGE=0
 if [[ "${SKIP_BUILD:-0}" == "1" && "${REBUILD:-0}" != "1" ]] \
    && docker image inspect "${IMAGE}" >/dev/null 2>&1; then
-  info "本地已有镜像 ${IMAGE}，跳过镜像构建（REBUILD=1 可强制重建）"
+  IMG_CREATED="$(docker image inspect --format '{{.Created}}' "${IMAGE}" 2>/dev/null || true)"
+  if python3 - "${IMG_CREATED}" "${BUILT_BIN}" "${BUILT_WEB}" <<'PY'
+import datetime
+import os
+import re
+import sys
+
+created, *paths = sys.argv[1:]
+match = re.match(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)?', created)
+if not match:
+    raise SystemExit(1)
+tz = match.group(2) or '+00:00'
+stamp = datetime.datetime.fromisoformat(match.group(1) + ('+00:00' if tz == 'Z' else tz)).timestamp()
+raise SystemExit(0 if all(stamp >= os.path.getmtime(p) for p in paths) else 1)
+PY
+  then
+    REUSE_IMAGE=1
+  fi
+fi
+if (( REUSE_IMAGE )); then
+  info "本地镜像 ${IMAGE} 比产物新，跳过镜像构建（REBUILD=1 可强制重建）"
 else
   info "本地构建镜像（不做多架构、不 push）"
   env -u PLATFORMS \
@@ -274,6 +319,7 @@ else
     PLATFORM="linux/${ARCH}" \
     TAG="${TAG}" \
     DOCKERHUB_NAMESPACE="${NAMESPACE}" \
+    MODE="${MODE}" \
     bash scripts/docker-publish.sh
 fi
 
@@ -327,6 +373,7 @@ if (( BOOTSTRAP )); then
   echo " 已在线完成零基础初始化：${IMAGE}"
   echo " 服务器： ${HOST}:${DIR}"
   echo " 访问：   http://<服务器IP>:${PORT}"
+echo " ERP 插件： 登录后从「我的扩展」打开，或访问 http://<服务器IP>:${PORT}/v1/plugins/factory-erp-ai/ui/"
   echo " 下一步： 在 ${DIR}/.env 里填 OPENAI_API_KEY（当前为空），然后 deploy-ssh up"
   echo " 管理员： 用户名 admin，密码在 ${DIR}/data/users.json（权限 600）"
   echo " 状态：   HOST=${HOST} bash scripts/deploy-ssh.sh status"
@@ -341,53 +388,66 @@ fi
 # 远端脚本单独成文件传过去，避免 sudo/bash -c 的层层转义问题。
 REMOTE_SH="$(mktemp -t pusa-deploy)"
 trap 'rm -f "${REMOTE_SH}"' EXIT
-cat > "${REMOTE_SH}" <<REMOTE
-set -euo pipefail
-
-DK='${DK}'
-SUDO='${SUDO}'
-DIR='${DIR}'
-TAR='${REMOTE_TAR}'
-
+{
+  printf 'set -euo pipefail\n\n'
+  printf 'DK=%q\nSUDO=%q\nDIR=%q\nTAR=%q\nIMAGE_SERVER=%q\nARCH=%q\nTAG=%q\nPUSA_ERP_SA_PASSWORD=%q\nPUSA_EXTENSIONS_HOST_DIR=%q\nPUSA_PLUGIN_UPSTREAM_HOSTS=%q\nPUSA_PLUGIN_SERVICE_TOKEN=%q\nPUSA_PLUGIN_SERVICE_TOKENS=%q\nOPENAI_API_KEY=%q\nOPENAI_BASE_URL=%q\n\n' \
+    "${DK}" "${SUDO}" "${DIR}" "${REMOTE_TAR}" "${IMAGE_SERVER}" "${ARCH}" "${TAG}" "${PUSA_ERP_SA_PASSWORD}" "${PUSA_EXTENSIONS_HOST_DIR}" "${PUSA_PLUGIN_UPSTREAM_HOSTS}" "${PUSA_PLUGIN_SERVICE_TOKEN}" "${PUSA_PLUGIN_SERVICE_TOKENS}" "${OPENAI_API_KEY}" "${OPENAI_BASE_URL}"
+  cat <<'REMOTE'
 echo "==> docker load"
-gunzip -c "\${TAR}" | \${DK} load
-rm -f "\${TAR}"
+gunzip -c "${TAR}" | ${DK} load
+rm -f "${TAR}"
 
 echo "==> 同步 .env（IMAGE_TAG / PUSA_PLATFORM / PUSA_IMAGE_SERVER）"
-TMP_ENV="\$(mktemp)"
-trap 'rm -f "\${TMP_ENV}"' EXIT
-\${SUDO}cat "\${DIR}/.env" > "\${TMP_ENV}"
+TMP_ENV="$(mktemp)"
+trap 'rm -f "${TMP_ENV}"' EXIT
+${SUDO}cat "${DIR}/.env" > "${TMP_ENV}"
 
 set_env() {
-  local k="\$1" v="\$2"
-  if grep -q "^\${k}=" "\${TMP_ENV}"; then
-    awk -v k="\${k}" -v v="\${v}" 'BEGIN{FS=OFS="="} \$1==k{print k "=" v; next} {print}' "\${TMP_ENV}" > "\${TMP_ENV}.new"
-    mv "\${TMP_ENV}.new" "\${TMP_ENV}"
+  local k="$1" v="$2"
+  if grep -q "^${k}=" "${TMP_ENV}"; then
+    awk -v k="${k}" -v v="${v}" 'BEGIN{FS=OFS="="} $1==k{print k "=" v; next} {print}' "${TMP_ENV}" > "${TMP_ENV}.new"
+    mv "${TMP_ENV}.new" "${TMP_ENV}"
   else
-    printf '%s=%s\n' "\${k}" "\${v}" >> "\${TMP_ENV}"
+    printf '%s=%s\n' "${k}" "${v}" >> "${TMP_ENV}"
   fi
 }
-set_env PUSA_IMAGE_SERVER '${IMAGE_SERVER}'
-set_env PUSA_PLATFORM 'linux/${ARCH}'
-set_env IMAGE_TAG '${TAG}'
+set_env PUSA_IMAGE_SERVER "${IMAGE_SERVER}"
+set_env PUSA_PLATFORM "linux/${ARCH}"
+set_env IMAGE_TAG "${TAG}"
+set_env PUSA_ERP_SA_PASSWORD "${PUSA_ERP_SA_PASSWORD}"
+set_env PUSA_PLUGIN_UPSTREAM_HOSTS "${PUSA_PLUGIN_UPSTREAM_HOSTS}"
+set_env PUSA_PLUGIN_SERVICE_TOKEN "${PUSA_PLUGIN_SERVICE_TOKEN}"
+set_env PUSA_PLUGIN_SERVICE_TOKENS "${PUSA_PLUGIN_SERVICE_TOKENS}"
+if [[ -n "${OPENAI_API_KEY}" ]]; then
+  set_env OPENAI_API_KEY "${OPENAI_API_KEY}"
+fi
+if [[ -n "${OPENAI_BASE_URL}" ]]; then
+  set_env OPENAI_BASE_URL "${OPENAI_BASE_URL}"
+fi
+if [[ -n "${PUSA_EXTENSIONS_HOST_DIR}" ]]; then
+  set_env PUSA_EXTENSIONS_HOST_DIR "${PUSA_EXTENSIONS_HOST_DIR}"
+fi
 
-\${SUDO}cp "\${TMP_ENV}" "\${DIR}/.env"
-\${SUDO}chmod 600 "\${DIR}/.env"
+${SUDO}cp "${TMP_ENV}" "${DIR}/.env"
+${SUDO}chmod 600 "${DIR}/.env"
+
+echo "==> 确保共享网络 pusa-net"
+${DK} network inspect pusa-net >/dev/null 2>&1 || ${DK} network create pusa-net
 
 echo "==> 重建容器"
-\${DK} rm -f pusa-web >/dev/null 2>&1 || true
-\${SUDO}bash -c "cd \${DIR} && \${DK} compose up -d --remove-orphans --force-recreate"
+${DK} rm -f pusa-web >/dev/null 2>&1 || true
+${SUDO}bash -c "cd ${DIR} && ${DK} compose up -d --build --pull never --remove-orphans --force-recreate"
 
 echo "==> 等待 healthy"
 st=""
-for _ in \$(seq 1 90); do
-  st="\$(\${DK} inspect -f '{{.State.Health.Status}}' pusa-server 2>/dev/null || echo starting)"
-  if [[ "\${st}" == "healthy" ]]; then break; fi
-  if [[ "\${st}" == "unhealthy" ]]; then \${DK} logs --tail 40 pusa-server || true; exit 1; fi
+for _ in $(seq 1 90); do
+  st="$(${DK} inspect -f '{{.State.Health.Status}}' pusa-server 2>/dev/null || echo starting)"
+  if [[ "${st}" == "healthy" ]]; then break; fi
+  if [[ "${st}" == "unhealthy" ]]; then ${DK} logs --tail 40 pusa-server || true; exit 1; fi
   sleep 2
 done
-if [[ "\${st}" == "healthy" ]]; then
-  if \${DK} exec pusa-server python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1/health', timeout=3)" >/dev/null 2>&1; then
+if [[ "${st}" == "healthy" ]]; then
+  if ${DK} exec pusa-server python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1/health', timeout=3)" >/dev/null 2>&1; then
     echo "==> 健康检查通过（Caddy → server）"
   else
     echo "!! /health 校验失败，看日志：${DK} logs pusa-server" >&2
@@ -397,8 +457,14 @@ else
 fi
 
 echo "==> 当前保留的 pusa-server 镜像 tag："
-\${DK} images --format '  {{.Repository}}:{{.Tag}}  {{.Size}}' | grep pusa-server || true
+${DK} images --format '  {{.Repository}}:{{.Tag}}  {{.Size}}' | grep pusa-server || true
 REMOTE
+} > "${REMOTE_SH}"
+
+info "上传最新 docker-compose.yml（包含插件代理端口与白名单）"
+REMOTE_COMPOSE="${REMOTE_HOME}/pusa-docker-compose.yml"
+scp ${SCP_OPTS} docker/docker-compose.yml "${HOST}:${REMOTE_COMPOSE}"
+sshx "${SUDO}cp '${REMOTE_COMPOSE}' '${DIR}/docker-compose.yml'"
 
 info "服务器加载镜像并重启"
 sshx 'bash -s' < "${REMOTE_SH}"
@@ -408,6 +474,7 @@ echo "————————————————————————�
 echo " 已部署 ${IMAGE}"
 echo " 服务器： ${HOST}:${DIR}"
 echo " 访问：   http://<服务器IP>:${PORT}"
+echo " ERP 插件： 登录后从「我的扩展」打开，或访问 http://<服务器IP>:${PORT}/v1/plugins/factory-erp-ai/ui/"
 echo " 状态：   HOST=${HOST} bash scripts/deploy-ssh.sh status"
 echo " 日志：   HOST=${HOST} bash scripts/deploy-ssh.sh logs"
 echo " 回滚：   把 ${DIR}/.env 的 IMAGE_TAG 改回旧 tag，再执行 deploy-ssh up"

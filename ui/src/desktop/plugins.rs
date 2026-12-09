@@ -287,6 +287,23 @@ struct LocalManifest {
     /// 健康检查 URL。
     #[serde(default)]
     health_check: Option<String>,
+    /// 插件 MCP 工具声明。
+    #[serde(default)]
+    mcp: Option<LocalMcpManifest>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+struct LocalMcpManifest {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default = "default_local_mcp_path")]
+    path: String,
+    #[serde(default)]
+    allow_all_users: bool,
+}
+
+fn default_local_mcp_path() -> String {
+    "mcp".to_string()
 }
 
 impl LocalManifest {
@@ -1030,8 +1047,9 @@ static LAST_FAILURE: LazyLock<Mutex<HashMap<String, String>>> =
 /// 不能返回 `http://127.0.0.1:<端口>/`：dioxus-desktop 的导航处理器会把这个 URL
 /// 交给系统默认浏览器并取消 WebView 内的导航，iframe 只会停在 `about:blank`。
 /// 所以统一走 `pusaplugin://`，由 Rust 反向代理到插件自己的 HTTP 服务。
-pub fn daemon_page_url(spec: &PluginDaemonSpec) -> Option<String> {
-    daemon_service_port(spec).map(crate::desktop::plugin_service::frame_url)
+pub fn daemon_page_url(spec: &PluginDaemonSpec, plugin_id: &str) -> Option<String> {
+    daemon_service_port(spec)
+        .map(|port| crate::desktop::plugin_service::frame_url(port, plugin_id))
 }
 
 /// 插件服务端口：优先取 `health_check` 里的端口，其次 `daemon_port`。
@@ -1050,6 +1068,139 @@ fn port_from_url(url: &str) -> Option<u16> {
         Some((_, port)) => port.parse::<u16>().ok(),
         None => None,
     }
+}
+
+fn local_valid_plugin_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn local_mcp_function_name(plugin_id: &str, tool: &str) -> String {
+    let clean = |s: &str| -> String {
+        s.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect()
+    };
+    format!("mcp__{}__{}", clean(plugin_id), clean(tool))
+}
+
+/// 桌面端预览插件时的本地 MCP 发现：直接访问 127.0.0.1 上的插件常驻服务。
+/// 服务凭证仍来自 PUSA_PLUGIN_SERVICE_TOKENS，插件页拿不到。
+pub async fn local_mcp_tools_for_plugin(plugin_id: &str) -> Vec<protocol::ChatMcpToolDto> {
+    if !local_valid_plugin_id(plugin_id) {
+        return Vec::new();
+    }
+    let mut found = None;
+    for root in extensions_scan_dirs() {
+        let dir = root.join(plugin_id);
+        let Some(manifest) = read_local_manifest(&dir) else {
+            continue;
+        };
+        let id = if manifest.id.trim().is_empty() {
+            dir.file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
+                .to_string()
+        } else {
+            manifest.id.trim().to_string()
+        };
+        if id == plugin_id {
+            found = Some(manifest);
+            break;
+        }
+    }
+    let Some(manifest) = found else {
+        return Vec::new();
+    };
+    let Some(mcp) = manifest.mcp.as_ref().filter(|m| m.enabled) else {
+        return Vec::new();
+    };
+    let Some(port) = manifest
+        .daemon_spec()
+        .and_then(|spec| daemon_service_port(&spec))
+    else {
+        return Vec::new();
+    };
+    let token = std::env::var("PUSA_PLUGIN_SERVICE_TOKENS")
+        .ok()
+        .and_then(|raw| {
+            raw.split(',').find_map(|kv| {
+                let (id, token) = kv.split_once(':')?;
+                (id.trim() == plugin_id)
+                    .then(|| token.trim().to_string())
+                    .filter(|t| !t.is_empty())
+            })
+        });
+    let Some(token) = token else {
+        return Vec::new();
+    };
+    let path = mcp.path.trim().trim_matches('/');
+    let endpoint = format!("http://127.0.0.1:{port}/{path}");
+    let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .build()
+    else {
+        return Vec::new();
+    };
+    let Ok(resp) = client
+        .post(&endpoint)
+        .header("x-pusa-user", "local")
+        .header("x-pusa-roles", if mcp.allow_all_users { "user" } else { "admin" })
+        .header("x-pusa-plugin-token", token)
+        .json(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/list",
+            "params": {}
+        }))
+        .send()
+        .await
+    else {
+        return Vec::new();
+    };
+    let Ok(value) = resp.json::<serde_json::Value>().await else {
+        return Vec::new();
+    };
+    let Some(tools) = value
+        .get("result")
+        .and_then(|r| r.get("tools"))
+        .and_then(|t| t.as_array())
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for tool in tools {
+        let Some(name) = tool.get("name").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
+        }
+        out.push(protocol::ChatMcpToolDto {
+            name: local_mcp_function_name(plugin_id, name),
+            description: tool
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or(name)
+                .to_string(),
+            input_schema: tool
+                .get("inputSchema")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({"type": "object"})),
+            plugin_id: plugin_id.to_string(),
+            endpoint: endpoint.clone(),
+            tool: name.to_string(),
+        });
+    }
+    out
 }
 
 fn daemons_lock() -> std::sync::MutexGuard<'static, HashMap<String, DaemonProc>> {
@@ -1910,23 +2061,6 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 是否为 Open VSX / VS Code 扩展（智能 UI 扫描应跳过）。
-pub fn is_vscode_extension_install(id: &str) -> bool {
-    let Ok(id) = validate_plugin_id(id) else {
-        return false;
-    };
-    let Ok(dir) = plugin_dir(&id) else {
-        return false;
-    };
-    if looks_like_vscode_extension(&dir) {
-        return true;
-    }
-    if let Some(m) = read_install_meta(&dir) {
-        return PluginSource::from_meta(&m.source) == PluginSource::OpenVsx;
-    }
-    false
-}
-
 /// 本地新建插件目录名：保留 Unicode 字母数字，空白变 `-`，去掉路径不安全字符。
 fn sanitize_local_app_name(raw: &str) -> String {
     let trimmed = raw.trim();
@@ -1984,9 +2118,6 @@ pub fn scaffold_local_application(display_name: &str) -> Result<PathBuf, String>
     Ok(target.canonicalize().unwrap_or(target))
 }
 
-const SMART_UI_FILENAME: &str = ".pusa-smart-ui.json";
-const SMART_UI_SCAN_BUDGET: usize = 18_000;
-
 /// 已安装扩展/应用目录：优先 `extensions/{id}`，其次 `applications/{id}`。
 pub fn plugin_dir(id: &str) -> Result<PathBuf, String> {
     let id = validate_plugin_id(id)?;
@@ -2004,188 +2135,7 @@ pub fn plugin_dir(id: &str) -> Result<PathBuf, String> {
     Err(format!("未找到已安装目录：{id}"))
 }
 
-fn smart_ui_path(dir: &Path) -> PathBuf {
-    dir.join(SMART_UI_FILENAME)
-}
-
-/// 读取已缓存的智能 UI（若存在）。
-pub fn load_smart_ui(id: &str) -> Result<Option<protocol::PluginSmartUiDto>, String> {
-    let dir = plugin_dir(id)?;
-    let path = smart_ui_path(&dir);
-    if !path.is_file() {
-        return Ok(None);
-    }
-    let raw = fs::read_to_string(&path).map_err(|e| format!("读取智能 UI 失败：{e}"))?;
-    match serde_json::from_str::<protocol::PluginSmartUiDto>(&raw) {
-        Ok(dto) if !dto.actions.is_empty() => {
-            let fixed = apply_package_manager_fixes(&dir, dto);
-            // 静默写回纠正后的命令，避免每次仍显示 yarn。
-            let _ = save_smart_ui(&dir, &fixed);
-            Ok(Some(fixed))
-        }
-        // 损坏或空缓存：当作未缓存，触发重新生成。
-        Ok(_) | Err(_) => Ok(None),
-    }
-}
-
-/// 将智能 UI 原子写入 `.pusa-smart-ui.json`（先写临时文件再 rename）。
-fn save_smart_ui(dir: &Path, dto: &protocol::PluginSmartUiDto) -> Result<(), String> {
-    let path = smart_ui_path(dir);
-    let raw = serde_json::to_string_pretty(dto).map_err(|e| e.to_string())?;
-    let tmp = dir.join(format!("{}.tmp.{}", SMART_UI_FILENAME, std::process::id()));
-    fs::write(&tmp, &raw).map_err(|e| format!("写入智能 UI 缓存失败：{e}"))?;
-    // Windows 上 rename 不能覆盖已有目标，先尝试删除旧文件。
-    if path.exists() {
-        let _ = fs::remove_file(&path);
-    }
-    fs::rename(&tmp, &path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("保存智能 UI 缓存失败：{e}")
-    })?;
-    Ok(())
-}
-
-fn append_scan_file(out: &mut String, root: &Path, rel: &str, max_chars: usize) {
-    if out.len() >= SMART_UI_SCAN_BUDGET {
-        return;
-    }
-    let path = root.join(rel);
-    let Ok(meta) = fs::metadata(&path) else {
-        return;
-    };
-    if !meta.is_file() || meta.len() > 400_000 {
-        return;
-    }
-    let Ok(raw) = fs::read_to_string(&path) else {
-        return;
-    };
-    let remain = SMART_UI_SCAN_BUDGET.saturating_sub(out.len());
-    let take = remain.min(max_chars);
-    if take == 0 {
-        return;
-    }
-    let slice: String = raw.chars().take(take).collect();
-    out.push_str(&format!("\n### {rel}\n```\n{slice}\n```\n"));
-}
-
-fn append_scripts_dir(out: &mut String, root: &Path) {
-    let scripts = root.join("scripts");
-    let Ok(entries) = fs::read_dir(&scripts) else {
-        return;
-    };
-    out.push_str("\n### scripts/\n");
-    let mut names = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if name.starts_with('.') {
-            continue;
-        }
-        names.push(name.to_string());
-        if names.len() >= 24 {
-            break;
-        }
-    }
-    names.sort();
-    for name in &names {
-        out.push_str(&format!("- {name}\n"));
-        if out.len() >= SMART_UI_SCAN_BUDGET {
-            break;
-        }
-        let rel = format!("scripts/{name}");
-        append_scan_file(out, root, &rel, 800);
-    }
-}
-
-/// 根据锁文件 / workspace 清单推断 JS 包管理器（优先级：pnpm > yarn > npm > bun）。
-fn detect_js_package_manager(root: &Path) -> Option<&'static str> {
-    let has = |name: &str| root.join(name).is_file();
-    let has_dir_file = |name: &str| root.join(name).exists();
-    if has("pnpm-lock.yaml") || has_dir_file("pnpm-workspace.yaml") {
-        return Some("pnpm");
-    }
-    if has("bun.lockb") || has("bun.lock") {
-        return Some("bun");
-    }
-    // package.json 的 packageManager 字段优先于裸 yarn.lock（避免 yarn1 误装 berry/pnpm 项目）。
-    if let Ok(raw) = fs::read_to_string(root.join("package.json")) {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
-            if let Some(pm) = v.get("packageManager").and_then(|x| x.as_str()) {
-                let pm = pm.to_ascii_lowercase();
-                if pm.starts_with("pnpm@") {
-                    return Some("pnpm");
-                }
-                if pm.starts_with("yarn@") {
-                    return Some("yarn");
-                }
-                if pm.starts_with("npm@") {
-                    return Some("npm");
-                }
-                if pm.starts_with("bun@") {
-                    return Some("bun");
-                }
-            }
-        }
-    }
-    if has("yarn.lock") {
-        return Some("yarn");
-    }
-    if has("package-lock.json") {
-        return Some("npm");
-    }
-    if root.join("package.json").is_file() {
-        return Some("npm");
-    }
-    None
-}
-
-fn append_package_manager_hint(out: &mut String, root: &Path) {
-    let Some(pm) = detect_js_package_manager(root) else {
-        return;
-    };
-    out.push_str("\n### 包管理器提示（辅助，若与 README 冲突以 README 为准）\n");
-    out.push_str(&format!("锁文件推断：{pm}\n"));
-    match pm {
-        "pnpm" => {
-            out.push_str(
-                "- 若 README「本地开发」写的是 pnpm，安装用 pnpm install\n\
-                 - 不要仅因存在 yarn.lock 残留就改用 yarn\n",
-            );
-        }
-        "yarn" => {
-            out.push_str("- 若 README 未另有说明，本地开发可用 yarn install\n");
-        }
-        "bun" => {
-            out.push_str("- 若 README 未另有说明，本地开发可用 bun install\n");
-        }
-        _ => {
-            out.push_str("- 若 README 未另有说明，本地开发可用 npm install\n");
-        }
-    }
-    out.push_str("- 锁文件/工作区清单：");
-    let mut flags = Vec::new();
-    for name in [
-        "pnpm-lock.yaml",
-        "pnpm-workspace.yaml",
-        "yarn.lock",
-        "package-lock.json",
-        "bun.lockb",
-        "bun.lock",
-    ] {
-        if root.join(name).exists() {
-            flags.push(name);
-        }
-    }
-    if flags.is_empty() {
-        out.push_str("（无）\n");
-    } else {
-        out.push_str(&format!("{}\n", flags.join(", ")));
-    }
-}
-
-/// 去掉模型常包的多余 `sh -c '…'` / `bash -c "…"` 外壳（终端已在交互 shell 中执行）。
+/// 去掉多余的 `sh -c '…'` / `bash -c "…"` 外壳（终端已在交互 shell 中执行）。
 pub fn unwrap_shell_c_command(command: &str) -> String {
     let t = command.trim();
     for (prefix, quote) in [
@@ -2202,211 +2152,6 @@ pub fn unwrap_shell_c_command(command: &str) -> String {
         }
     }
     t.to_string()
-}
-
-/// 扫描插件目录关键清单，拼成 LLM 上下文。
-///
-/// **主依据是 README.md**（安装 / 开发 / 启动命令以文档为准）；
-/// package.json、锁文件等仅作补充，避免模型只看 workspaces 误判包管理器。
-pub fn scan_plugin_project_context(id: &str) -> Result<String, String> {
-    let dir = plugin_dir(id)?;
-    let mut out = format!("项目目录：applications/{id}/\n");
-    out.push_str(
-        "生成规则：以 README 中的安装与开发说明为主提取按钮命令；\
-         其它清单文件仅在 README 未写清时作补充。\n",
-    );
-
-    if let Ok(entries) = fs::read_dir(&dir) {
-        let mut names = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            if name.starts_with('.') && name != ".env.example" {
-                continue;
-            }
-            names.push(name.to_string());
-        }
-        names.sort();
-        out.push_str("顶层条目：\n");
-        for name in names.iter().take(60) {
-            out.push_str(&format!("- {name}\n"));
-        }
-    }
-
-    // —— 主依据：README（尽量给足篇幅）——
-    out.push_str("\n## 【主依据】README（优先采用其中的安装/开发/启动命令）\n");
-    let mut readme_ok = false;
-    for rel in ["README.md", "README", "readme.md", "docs/README.md"] {
-        let before = out.len();
-        append_scan_file(&mut out, &dir, rel, 10_000);
-        if out.len() > before {
-            readme_ok = true;
-            break;
-        }
-    }
-    if !readme_ok {
-        out.push_str("（未找到 README，将回退到辅助清单推断。）\n");
-    }
-
-    // —— 辅助：清单 / 锁文件 / 脚本（README 未覆盖时再用）——
-    out.push_str("\n## 【辅助】清单与锁文件（仅补充 README 未写明的细节）\n");
-    append_package_manager_hint(&mut out, &dir);
-    for rel in [
-        "package.json",
-        "pnpm-workspace.yaml",
-        "Cargo.toml",
-        "Makefile",
-        "makefile",
-        "justfile",
-        "Justfile",
-        "pyproject.toml",
-        "requirements.txt",
-        "go.mod",
-        "composer.json",
-        "Gemfile",
-        "Dockerfile",
-        "docker-compose.yml",
-        "docker-compose.yaml",
-    ] {
-        append_scan_file(&mut out, &dir, rel, 2_000);
-    }
-    append_scripts_dir(&mut out, &dir);
-
-    for rel in [
-        "main.py",
-        "app.py",
-        "manage.py",
-        "src/main.rs",
-        "bin/main.rs",
-        "index.js",
-        "index.ts",
-    ] {
-        append_scan_file(&mut out, &dir, rel, 400);
-    }
-
-    if out.len() < 80 {
-        return Err("项目目录几乎为空，无法生成智能 UI。".into());
-    }
-    Ok(out)
-}
-
-/// 扫描项目并用 LLM 生成智能 UI，立即写入 `.pusa-smart-ui.json`。
-pub async fn generate_smart_ui(
-    id: &str,
-    model: &str,
-) -> Result<protocol::PluginSmartUiDto, String> {
-    let dir = plugin_dir(id)?;
-    let context = scan_plugin_project_context(id)?;
-    let mut dto = super::agent::runtime_ctx()
-        .map_err(|e| e.to_string())?
-        .plugin_smart_ui_generate(&context, model)
-        .await
-        .map_err(|e| {
-            let msg = e.to_string();
-            if msg.contains("openai_api_key_missing") {
-                "尚未配置 LLM API Key，请先在设置中配置后再使用智能 UI。".into()
-            } else {
-                msg
-            }
-        })?;
-    if dto.generated_at.is_none() {
-        dto.generated_at = Some(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0),
-        );
-    }
-    dto = apply_package_manager_fixes(&dir, dto);
-    save_smart_ui(&dir, &dto)?;
-    // 回读确认缓存落盘，避免「界面有内容、磁盘无文件」。
-    if !smart_ui_path(&dir).is_file() {
-        return Err("智能 UI 已生成，但写入缓存文件失败。".into());
-    }
-    Ok(dto)
-}
-
-/// 若能检测包管理器，把误用的「裸装依赖」命令改成正确工具。
-/// 不改写带参数的命令（如 `npm install -g pkg`），以免覆盖 README 原意。
-fn rewrite_install_command_for_pm(command: &str, pm: &str) -> Option<String> {
-    let t = command.trim();
-    let lower = t.to_ascii_lowercase();
-    let is_bare_install = matches!(
-        lower.as_str(),
-        "yarn"
-            | "yarn install"
-            | "npm install"
-            | "npm i"
-            | "pnpm install"
-            | "pnpm i"
-            | "bun install"
-            | "bun i"
-    );
-    if !is_bare_install {
-        return None;
-    }
-    Some(match pm {
-        "pnpm" => "pnpm install".into(),
-        "yarn" => "yarn install".into(),
-        "bun" => "bun install".into(),
-        _ => "npm install".into(),
-    })
-}
-
-fn yarn_script_to_pnpm(rest: &str) -> String {
-    let rest = rest.trim();
-    if rest.is_empty() {
-        return "pnpm install".into();
-    }
-    if rest.starts_with("workspace ") {
-        // yarn workspace <pkg> <cmd> → pnpm --filter <pkg> <cmd>
-        let mut parts = rest.split_whitespace();
-        let _ = parts.next(); // workspace
-        let pkg = parts.next().unwrap_or("");
-        let cmd: Vec<&str> = parts.collect();
-        if pkg.is_empty() {
-            return format!("pnpm {rest}");
-        }
-        if cmd.is_empty() {
-            return format!("pnpm --filter {pkg} run");
-        }
-        return format!("pnpm --filter {pkg} {}", cmd.join(" "));
-    }
-    // yarn <script> / yarn run <script>
-    let rest = rest.strip_prefix("run ").unwrap_or(rest);
-    format!("pnpm run {rest}")
-}
-
-fn apply_package_manager_fixes(
-    dir: &Path,
-    mut dto: protocol::PluginSmartUiDto,
-) -> protocol::PluginSmartUiDto {
-    let pm = detect_js_package_manager(dir);
-    for action in &mut dto.actions {
-        action.command = unwrap_shell_c_command(&action.command);
-        if let Some(pm) = pm {
-            if let Some(fixed) = rewrite_install_command_for_pm(&action.command, pm) {
-                action.command = fixed;
-            } else if pm == "pnpm" {
-                let cmd = action.command.trim();
-                if let Some(rest) = cmd.strip_prefix("yarn ") {
-                    action.command = yarn_script_to_pnpm(rest);
-                } else if cmd == "yarn" {
-                    action.command = "pnpm install".into();
-                }
-            }
-        }
-    }
-    if pm == Some("pnpm") {
-        dto.summary = dto
-            .summary
-            .replace("Yarn Workspace", "pnpm workspace")
-            .replace("Yarn workspace", "pnpm workspace")
-            .replace("yarn workspace", "pnpm workspace");
-    }
-    dto
 }
 
 #[cfg(test)]
@@ -2445,6 +2190,15 @@ mod tests {
     }
 
     #[test]
+    fn unwraps_sh_c_command() {
+        assert_eq!(
+            super::unwrap_shell_c_command("sh -c 'pnpm dev'"),
+            "pnpm dev"
+        );
+        assert_eq!(super::unwrap_shell_c_command("pnpm dev"), "pnpm dev");
+    }
+
+    #[test]
     fn prefers_legacy_application_dir_if_present() {
         let base =
             std::env::temp_dir().join(format!("pusa-app-root-legacy-{}", std::process::id()));
@@ -2454,30 +2208,6 @@ mod tests {
         let got = resolve_application_root(&base);
         assert_eq!(got, legacy);
         let _ = fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn detects_pnpm_over_yarn_lock() {
-        let base = std::env::temp_dir().join(format!("pusa-pm-detect-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        fs::create_dir_all(&base).unwrap();
-        fs::write(base.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
-        fs::write(base.join("yarn.lock"), "# yarn\n").unwrap();
-        assert_eq!(super::detect_js_package_manager(&base), Some("pnpm"));
-        let _ = fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn unwraps_sh_c_and_rewrites_yarn_install_to_pnpm() {
-        assert_eq!(
-            super::unwrap_shell_c_command("sh -c 'yarn install'"),
-            "yarn install"
-        );
-        assert_eq!(
-            super::rewrite_install_command_for_pm("yarn install", "pnpm").as_deref(),
-            Some("pnpm install")
-        );
-        assert_eq!(super::yarn_script_to_pnpm("dev"), "pnpm run dev");
     }
 
     fn temp_ext_root(tag: &str) -> PathBuf {
@@ -2687,8 +2417,8 @@ mod tests {
             args: Vec::new(),
         };
         assert_eq!(
-            super::daemon_page_url(&spec).as_deref(),
-            Some("pusaplugin://p18260.localhost/")
+            super::daemon_page_url(&spec, "factory-erp-ai").as_deref(),
+            Some("pusaplugin://p18260.localhost/?__pusa_plugin_id=factory-erp-ai")
         );
         let no_health = super::PluginDaemonSpec {
             port: Some(9),
@@ -2696,8 +2426,8 @@ mod tests {
             args: Vec::new(),
         };
         assert_eq!(
-            super::daemon_page_url(&no_health).as_deref(),
-            Some("pusaplugin://p9.localhost/")
+            super::daemon_page_url(&no_health, "demo").as_deref(),
+            Some("pusaplugin://p9.localhost/?__pusa_plugin_id=demo")
         );
         assert_eq!(super::daemon_service_port(&spec), Some(18260));
     }

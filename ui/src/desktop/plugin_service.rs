@@ -49,9 +49,15 @@ const IO_TIMEOUT: Duration = Duration::from_secs(20);
 /// 响应体上限，避免插件写出异常大的响应把内存吃满。
 const MAX_BODY: usize = 16 * 1024 * 1024;
 
-/// iframe 应该加载的地址：`pusaplugin://p<端口>.localhost/`。
-pub fn frame_url(port: u16) -> String {
-    format!("{PROTOCOL_NAME}://p{port}.localhost/")
+/// iframe 应该加载的地址：`pusaplugin://p<端口>.localhost/?__pusa_plugin_id=<id>`。
+pub fn frame_url(port: u16, plugin_id: &str) -> String {
+    if plugin_id.is_empty() {
+        format!("{PROTOCOL_NAME}://p{port}.localhost/")
+    } else {
+        format!(
+            "{PROTOCOL_NAME}://p{port}.localhost/?__pusa_plugin_id={plugin_id}"
+        )
+    }
 }
 
 /// 从 `pusaplugin://p18260.localhost/select?x=1` 里取出 (端口, 转发路径)。
@@ -102,7 +108,11 @@ pub fn serve_request(uri: &str) -> Response<Cow<'static, [u8]>> {
     match forward(port, &path) {
         Ok((status, content_type, body)) => {
             let body = if is_html(&content_type) && status == 200 {
-                inject_theme_bridge(&body)
+                let mut body = inject_theme_bridge(&body);
+                if let Some(plugin_id) = plugin_id_from_path(&path) {
+                    body = inject_plugin_composer_bridge(&body, &plugin_id);
+                }
+                body
             } else {
                 body
             };
@@ -124,6 +134,63 @@ pub fn serve_request(uri: &str) -> Response<Cow<'static, [u8]>> {
 
 fn is_theme_api(path: &str) -> bool {
     path.split('?').next().unwrap_or(path) == THEME_API_PATH
+}
+
+// ---- 输入框桥接 ------------------------------------------------------------
+//
+// 插件页数 Pusa 不同源，只能通过 postMessage 把纯文本交给宿主。宿主侧只填输入框，
+// 不提供 submit/自动发送能力。
+
+const PLUGIN_COMPOSER_BRIDGE_TEMPLATE: &str = r#"<script id="pusa-plugin-composer-bridge">
+(function () {
+  var PID = __PLUGIN_ID_JSON__;
+  if (window.pusa && window.pusa.__composerBridge) return;
+  window.pusa = window.pusa || {};
+  window.pusa.__composerBridge = true;
+  window.pusa.sendToComposer = function (text) {
+    parent.postMessage({
+      channel: "pusa-plugin-host",
+      type: "composer.insert",
+      pluginId: PID,
+      text: String(text == null ? "" : text)
+    }, "*");
+    return true;
+  };
+})();
+</script>
+"#;
+
+fn plugin_id_from_path(path: &str) -> Option<String> {
+    let query = path.split_once('?').map(|(_, q)| q)?;
+    query.split('&').find_map(|kv| {
+        let (k, v) = kv.split_once('=')?;
+        (k == "__pusa_plugin_id")
+            .then(|| v.to_string())
+            .filter(|s| !s.is_empty())
+    })
+}
+
+fn plugin_composer_bridge_html(plugin_id: &str) -> String {
+    let json = serde_json::to_string(plugin_id).unwrap_or_else(|_| "\"\"".to_string());
+    PLUGIN_COMPOSER_BRIDGE_TEMPLATE.replace("__PLUGIN_ID_JSON__", &json)
+}
+
+fn inject_plugin_composer_bridge(html: &[u8], plugin_id: &str) -> Vec<u8> {
+    if html.is_empty() {
+        return Vec::new();
+    }
+    let lower = String::from_utf8_lossy(html).to_ascii_lowercase();
+    let at = ["<head", "<body"]
+        .iter()
+        .filter_map(|tag| lower.find(tag))
+        .min()
+        .and_then(|idx| lower[idx..].find('>').map(|end| idx + end + 1));
+    let anchor = at.unwrap_or(0);
+    let mut out = Vec::with_capacity(html.len() + 1024);
+    out.extend_from_slice(&html[..anchor]);
+    out.extend_from_slice(plugin_composer_bridge_html(plugin_id).as_bytes());
+    out.extend_from_slice(&html[anchor..]);
+    out
 }
 
 fn is_html(content_type: &str) -> bool {
@@ -394,7 +461,11 @@ mod tests {
 
     #[test]
     fn frame_url_carries_port() {
-        assert_eq!(frame_url(18260), "pusaplugin://p18260.localhost/");
+        assert_eq!(frame_url(18260, ""), "pusaplugin://p18260.localhost/");
+        assert_eq!(
+            frame_url(18260, "factory-erp-ai"),
+            "pusaplugin://p18260.localhost/?__pusa_plugin_id=factory-erp-ai"
+        );
     }
 
     #[test]

@@ -73,9 +73,10 @@ pub fn fs_workspace_root() -> String {
 
 #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
 pub fn fs_workspace_root() -> String {
-    use std::sync::OnceLock;
-    static ROOT: OnceLock<String> = OnceLock::new();
-    ROOT.get().cloned().unwrap_or_default()
+    use std::sync::{Mutex, OnceLock};
+    static ROOT: OnceLock<Mutex<String>> = OnceLock::new();
+    let mutex = ROOT.get_or_init(|| Mutex::new(String::from("/")));
+    mutex.lock().unwrap().clone()
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
@@ -819,14 +820,20 @@ pub fn fs_forget_recent_project_dir(_path: &str) {}
 
 /// 切换工作区根目录；成功返回规范化路径。
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-pub fn fs_set_workspace_root(path: &str) -> Result<String, String> {
+pub async fn fs_set_workspace_root(path: &str) -> Result<String, String> {
     crate::desktop::files::set_workspace_root(Path::new(path))
         .map(|p| p.to_string_lossy().into_owned())
 }
 
 #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-pub fn fs_set_workspace_root(_path: &str) -> Result<String, String> {
-    Err("Web 端无法打开本机项目目录。".into())
+pub async fn fs_set_workspace_root(path: &str) -> Result<String, String> {
+    let new_root = crate::web::fs_api::fs_set_root(path).await?;
+    // 同步更新缓存（fs_workspace_root 是 sync 读的）
+    use std::sync::{Mutex, OnceLock};
+    static ROOT: OnceLock<Mutex<String>> = OnceLock::new();
+    let mutex = ROOT.get_or_init(|| Mutex::new(String::from("/")));
+    *mutex.lock().unwrap() = new_root.clone();
+    Ok(new_root)
 }
 
 /// 工作区本地 git 分支列表。
@@ -853,14 +860,14 @@ pub fn fs_git_checkout(_root: &str, _branch: &str) -> Result<(), String> {
 
 /// 弹出系统目录选择器并打开为当前项目；`Ok(None)` 表示用户取消。
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-pub fn fs_open_project_directory_dialog() -> Result<Option<String>, String> {
+pub async fn fs_open_project_directory_dialog() -> Result<Option<String>, String> {
     crate::desktop::files::open_project_directory_dialog()
         .map(|opt| opt.map(|p| p.to_string_lossy().into_owned()))
 }
 
 #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-pub fn fs_open_project_directory_dialog() -> Result<Option<String>, String> {
-    Err("Web 端无法打开本机项目目录。".into())
+pub async fn fs_open_project_directory_dialog() -> Result<Option<String>, String> {
+    Err("Web 端请在弹窗中输入服务端路径".into())
 }
 
 /// 在工作区 `extensions/` 下脚手架内部插件；成功返回插件目录绝对路径。
@@ -1507,6 +1514,8 @@ pub fn SidebarFileExplorer(
     on_add_to_chat: EventHandler<Vec<String>>,
     /// 新建 pusa 对话并加入路径（支持多选）。
     on_add_to_new_chat: EventHandler<Vec<String>>,
+    /// 点击"打开项目"图标（Web 端 prompt 输入路径，Native 端弹目录选择器）。
+    on_open_project: EventHandler<()>,
 ) -> Element {
     let root_name = fs_root_display_name(&root_path);
     let root_new_file = root_path.clone();
@@ -1682,6 +1691,14 @@ pub fn SidebarFileExplorer(
                     span { class: crate::shell::style::FILES_ROOT_NAME, "{root_name}" }
                 }
                 div { class: crate::shell::style::FILES_ACTIONS,
+                    button {
+                        r#type: "button",
+                        class: FILES_ACTION,
+                        title: "打开项目",
+                        aria_label: "打开项目",
+                        onclick: move |_| on_open_project.call(()),
+                        Icon { icon: LdFolder, width: 14, height: 14, fill: "currentColor" }
+                    }
                     button {
                         r#type: "button",
                         class: FILES_ACTION,

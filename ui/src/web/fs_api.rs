@@ -129,6 +129,40 @@ pub async fn fs_delete(path: &str) -> Result<(), String> {
     }
 }
 
+/// GET `/v1/fs/root`：读取当前工作区根目录。
+pub async fn fs_get_root() -> Result<String, String> {
+    let resp = api_get("/v1/fs/root")
+        .send()
+        .await
+        .map_err(|e| format!("无法连接服务器：{e}"))?;
+    if !resp.ok() {
+        return Err(http_err(resp).await);
+    }
+    let body: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("解析响应失败：{e}"))?;
+    Ok(body["root"].as_str().unwrap_or("").to_string())
+}
+
+/// POST `/v1/fs/root`：Admin-only，设置工作区根目录。成功返回新 root。
+pub async fn fs_set_root(root: &str) -> Result<String, String> {
+    let resp = api_post("/v1/fs/root")
+        .json(&serde_json::json!({ "root": root }))
+        .map_err(|e| format!("无法构造请求：{e}"))?
+        .send()
+        .await
+        .map_err(|e| format!("无法连接服务器：{e}"))?;
+    if !resp.ok() {
+        return Err(http_err(resp).await);
+    }
+    let body: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("解析响应失败：{e}"))?;
+    Ok(body["root"].as_str().unwrap_or("").to_string())
+}
+
 /// URL encode 路径（RFC 3986 path segment safe）。
 fn url_encode(s: &str) -> String {
     js_sys::encode_uri_component(s)

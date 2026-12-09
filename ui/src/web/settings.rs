@@ -31,16 +31,16 @@ fn apply_cfg(
 
 /// Web 设置整页：左侧菜单（通用 / 模型设置 / 版本信息）+ 右侧内容。
 #[component]
-pub fn WebSettingsPage(mut show_settings_modal: Signal<bool>) -> Element {
+pub fn WebSettingsPage(
+    mut show_settings_modal: Signal<bool>,
+    mut section: Signal<SettingsSection>,
+) -> Element {
     let toast = use_toast();
     let credentials = use_signal(Vec::<LlmCredentialDto>::new);
     let active_id = use_signal(String::new);
     let mut enabled_ids = use_signal(Vec::<String>::new);
     let mut load_hint = use_signal(|| None::<String>);
     let refresh = use_context::<crate::shell::LlmModelsRefresh>().0;
-
-    // 左侧菜单当前分区；打开时默认进入模型设置。
-    let section = use_signal(|| SettingsSection::ModelSettings);
 
     // 通用分区：主题与字体大小分段选择。
     let ui_theme = use_signal(crate::shell::theme::load);
@@ -101,6 +101,25 @@ pub fn WebSettingsPage(mut show_settings_modal: Signal<bool>) -> Element {
                 div { class: "ac-settings-general",
                     ThemeSettingRow { ui_theme }
                     FontSizeSettingRow { font_size }
+                    div { class: "ac-settings-row",
+                        div { class: "ac-settings-row-main",
+                            div { class: "ac-settings-row-title", "账号" }
+                            p { class: "ac-settings-row-desc", "退出当前登录账号，返回登录页。" }
+                        }
+                        button {
+                            r#type: "button",
+                            class: "ac-settings-provider-btn",
+                            onclick: move |_| {
+                                spawn(async move {
+                                    crate::web::auth::logout().await;
+                                    if let Some(w) = web_sys::window() {
+                                        let _ = w.location().reload();
+                                    }
+                                });
+                            },
+                            "退出登录"
+                        }
+                    }
                 }
             }
             if section() == SettingsSection::ModelSettings {

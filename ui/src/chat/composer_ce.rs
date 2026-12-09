@@ -1071,6 +1071,36 @@ pub const INSTALL_BRIDGE_JS: &str = r#"(async () => {
   await new Promise(() => {});
 })()"#;
 
+/// 插件预览页 → 宿主输入框：只接收纯文本，由 Rust 侧调用 `ce_insert_text`，
+/// 不提供任何自动发送能力。
+pub const INSTALL_PLUGIN_COMPOSER_BRIDGE_JS: &str = r#"(async () => {
+  const emit = (msg) => {
+    try { dioxus.send(msg); } catch (_) {}
+  };
+  window.addEventListener("message", (event) => {
+    const d = event.data;
+    if (!d || d.channel !== "pusa-plugin-host" || d.type !== "composer.insert") return;
+    if (typeof d.pluginId !== "string" || typeof d.text !== "string") return;
+    const text = d.text.slice(0, 20000);
+    if (!text.trim()) return;
+    const frames = Array.from(document.querySelectorAll('iframe[data-pusa-plugin-id]'));
+    const allowed = frames.some((f) =>
+      f.contentWindow === event.source &&
+      f.getAttribute('data-pusa-plugin-id') === d.pluginId
+    );
+    if (!allowed) return;
+    emit({ kind: "plugin_insert", plugin_id: d.pluginId, text });
+  });
+  await new Promise(() => {});
+})()"#;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PluginComposerInsertEvent {
+    pub kind: String,
+    pub plugin_id: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct ComposerBridgeEvent {
     pub kind: String,

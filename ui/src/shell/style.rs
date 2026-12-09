@@ -248,28 +248,6 @@ pub(crate) const SKILL_DETAIL_EMPTY_P: &str =
 /// 空态里的大图标（半透明）。
 pub(crate) const SKILL_EMPTY_ICON: &str = "opacity-[0.45] text-[var(--primary-color-5)]";
 
-/// 智能 UI 面板。
-pub(crate) const SMART_UI_PANEL: &str = "mt-3 mx-0 mb-[0.35rem] px-[0.95rem] py-[0.85rem] rounded-[1rem] border border-primary-2 bg-[linear-gradient(180deg,color-mix(in_srgb,var(--primary-color-3)_55%,transparent)_0%,var(--primary-color)_100%)]";
-
-/// 智能 UI 头部行。
-pub(crate) const SMART_UI_HEAD: &str = "flex items-start justify-between gap-3 mb-[0.7rem]";
-
-/// 智能 UI 标题。
-pub(crate) const SMART_UI_TITLE: &str = "m-0 text-[0.95rem] font-extrabold text-secondary-1";
-
-/// 智能 UI 摘要。
-pub(crate) const SMART_UI_SUMMARY: &str =
-    "mt-[0.35rem] mx-0 mb-0 text-[0.8rem] leading-[1.5] text-secondary-3 font-semibold";
-
-/// 「重新生成」按钮。
-pub(crate) const SMART_UI_REGEN: &str = "h-8 px-[0.7rem] rounded-[0.65rem] border border-primary-2 bg-primary text-secondary-1 inline-flex items-center gap-[0.35rem] text-[0.72rem] font-bold cursor-pointer shrink-0 enabled:hover:bg-primary-3 disabled:opacity-55 disabled:cursor-wait";
-
-/// 动作按钮组。
-pub(crate) const SMART_UI_ACTIONS: &str = "flex flex-wrap gap-2";
-
-/// 单个动作按钮。
-pub(crate) const SMART_UI_ACTION: &str = "h-[2.2rem] px-[0.8rem] rounded-[0.7rem] border border-[var(--ac-chat-toolbar-pill-border)] bg-[var(--ac-chat-toolbar-pill-bg)] text-secondary-1 inline-flex items-center gap-[0.35rem] text-[0.78rem] font-extrabold cursor-pointer shadow-[var(--ac-chat-toolbar-pill-shadow)] transition-[border-color,box-shadow,background-color,transform] duration-150 enabled:hover:border-[color-mix(in_srgb,var(--ac-chat-toolbar-pill-border)_55%,var(--border-color-hover))] enabled:hover:shadow-[0_3px_8px_#0f172a14] enabled:hover:-translate-y-px enabled:active:scale-[0.98] disabled:opacity-55 disabled:cursor-wait disabled:translate-y-0";
-
 /// 常驻服务面板（manifest `can_daemon`）。
 pub(crate) const DAEMON_PANEL: &str = "mt-3 mx-0 mb-[0.35rem] px-[0.95rem] py-[0.8rem] rounded-[1rem] border border-primary-2 bg-primary-1";
 
@@ -285,10 +263,7 @@ pub(crate) const DAEMON_STATUS: &str = "text-[0.74rem] font-[750] text-secondary
 /// 常驻服务小按钮。
 pub(crate) const DAEMON_BTN: &str = "h-8 px-[0.7rem] rounded-[0.65rem] border border-primary-2 bg-primary text-secondary-1 inline-flex items-center gap-[0.35rem] text-[0.72rem] font-bold cursor-pointer enabled:hover:bg-primary-3 disabled:opacity-55";
 
-/// 智能 UI 加载文案。
-pub(crate) const SMART_UI_LOADING_TEXT: &str = "m-0 text-[0.85rem] text-secondary-3 font-[650]";
-
-/// 「学习 / 打开目录 / 复制路径 / 智能UI」实心次级按钮（浅色渐变 + 阴影）。
+/// 「打开目录 / 复制路径」实心次级按钮（浅色渐变 + 阴影）。
 pub(crate) const BTN_SKILL_EQUIP: &str = "h-[2.4rem] min-w-[6rem] w-auto max-w-none flex-[0_0_auto] px-[0.9rem] rounded-[0.8rem] border border-primary-2 bg-[linear-gradient(180deg,var(--primary-color)_0%,var(--primary-color-3)_100%)] text-secondary-1 inline-flex items-center justify-center gap-[0.4rem] text-[0.8rem] font-extrabold tracking-[0.01em] cursor-pointer box-border shadow-[0_10px_24px_var(--shadow-color)] transition-[background-color,color,box-shadow,transform] duration-150 enabled:hover:shadow-[0_16px_32px_var(--shadow-color)] enabled:hover:-translate-y-px enabled:active:translate-y-0 enabled:active:shadow-[0_8px_18px_var(--shadow-color)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:color-mix(in_srgb,var(--brand)_40%,transparent)] disabled:opacity-55 disabled:cursor-wait disabled:shadow-none disabled:translate-y-0 [&_svg]:opacity-90";
 
 /// 「卸载」浅红次级按钮。
@@ -1231,11 +1206,18 @@ pub(crate) const NATIVE_RESIZE_SW: &str = "bottom-0 left-0 w-[12px] h-[12px] cur
 
 // ——————————————————————————— Web 标题栏（P5-4，console.rs / theme.rs） ———————————————————————————
 
-/// 顶部恢复条（悬浮时可下探；`data-pinned` 常驻展开）。
-pub(crate) const WEB_TITLEBAR_REVEAL: &str = "group/tbr fixed top-0 left-0 right-0 w-full h-[10px] z-[999] border-b border-primary-2 hover:h-[40px] data-[pinned=true]:h-[40px] before:[content:''] before:absolute before:top-0 before:left-0 before:w-[280px] before:h-[4px] before:bg-[linear-gradient(90deg,var(--ac-color-93c5fd99)_0%,transparent_100%)] before:transition-[opacity,height,background] before:duration-[0.18s] before:ease-in-out dark:border-b-transparent dark:after:[content:''] dark:after:absolute dark:after:left-0 dark:after:right-0 dark:after:bottom-0 dark:after:h-px dark:after:z-[6] dark:after:pointer-events-none dark:after:opacity-[var(--ac-sand-opacity)] dark:after:bg-[var(--ac-sand-grad-x)]";
+/// 左右两栏均隐藏时的顶部恢复条：只留 10px 悬浮热区，hover 展开到 34px。
+/// `peer/tbr` 供下方 console root 的 `peer-hover/tbr:pt-[34px]` 同步下顶内容。
+pub(crate) const WEB_TITLEBAR_REVEAL: &str = "group/tbr peer/tbr fixed top-0 left-0 right-0 w-full h-[10px] z-[999] overflow-hidden border-b border-primary-2 transition-[height] duration-150 ease-in-out hover:h-[34px] before:[content:''] before:absolute before:top-0 before:left-0 before:w-[280px] before:h-[4px] before:bg-[linear-gradient(90deg,var(--ac-color-93c5fd99)_0%,transparent_100%)] before:transition-[opacity,height,background] before:duration-[0.18s] before:ease-in-out dark:border-b-transparent dark:after:[content:''] dark:after:absolute dark:after:left-0 dark:after:right-0 dark:after:bottom-0 dark:after:h-px dark:after:z-[6] dark:after:pointer-events-none dark:after:opacity-[var(--ac-sand-opacity)] dark:after:bg-[var(--ac-sand-grad-x)]";
 
-/// 常驻顶栏（移到页面顶部后用此样式；无悬浮、无 hover 动画、无装饰渐变）。
+/// 常驻顶栏（至少一栏可见时用此样式；无悬浮、无 hover 动画、无装饰渐变）。
 pub(crate) const WEB_TITLEBAR_TOP: &str = "group/tbr fixed top-0 left-0 right-0 w-full h-[34px] z-[999] border-b border-primary-2 dark:border-b-[#2e2e33] before:hidden";
+
+/// Web 顶栏常驻时给主内容预留 34px。
+pub(crate) const WEB_CONSOLE_TOP_PADDED: &str = "pt-[34px]";
+
+/// 顶栏隐藏时仅留 10px 热区；悬浮顶栏时再把内容下顶到 34px。
+pub(crate) const WEB_CONSOLE_TOP_REVEAL: &str = "pt-[10px] peer-hover/tbr:pt-[34px]";
 
 /// 聊天栏内停靠形态（不再使用，保留兼容）。
 pub(crate) const WEB_TITLEBAR_DOCK: &str = "relative! top-auto! left-auto! right-auto! w-full h-auto! min-h-[34px] z-[12] shrink-0 hover:h-auto! dark:before:hidden";
@@ -1245,13 +1227,23 @@ pub(crate) const WEB_TITLEBAR_FLOATING: &str =
     "absolute top-0 left-0 right-0 z-[90] pointer-events-none [&>*]:pointer-events-auto";
 
 /// 标题栏内容行。
-pub(crate) const WEB_TITLEBAR: &str = "absolute top-0 left-0 right-0 flex items-center h-[34px] px-4 py-0 group-data-[dock=true]/tbr:relative group-data-[dock=true]/tbr:inset-auto group-data-[dock=true]/tbr:h-[34px]";
+pub(crate) const WEB_TITLEBAR: &str = "absolute top-0 left-0 right-0 grid grid-cols-[1fr_auto_1fr] items-center h-[34px] px-4 py-0 group-data-[dock=true]/tbr:relative group-data-[dock=true]/tbr:inset-auto group-data-[dock=true]/tbr:h-[34px]";
 
 pub(crate) const WEB_TITLEBAR_ACTIONS: &str = "flex items-center gap-[6px]";
 
-pub(crate) const WEB_TITLEBAR_ACTIONS_END: &str = "flex items-center gap-[6px]";
+pub(crate) const WEB_TITLEBAR_ACTIONS_END: &str =
+    "flex items-center justify-self-end gap-[6px]";
 
-pub(crate) const WEB_TITLEBAR_SPACER: &str = "flex-1 min-w-[8px]";
+/// 标题栏中间的路径输入框（页面深链 / ?path= 参数）；grid 中列保证水平垂直居中。
+pub(crate) const WEB_TITLEBAR_PATH_WRAP: &str = "relative flex items-center justify-self-center w-[420px] max-w-[42vw] min-w-[140px]";
+
+pub(crate) const WEB_TITLEBAR_PATH_INPUT: &str = "w-full h-[20px] pl-[28px] pr-[28px] py-0 border border-primary-2 rounded-[4px] bg-transparent text-[11px] leading-none text-brand outline-none placeholder:text-[var(--brand-light)] focus:border-brand";
+
+/// 输入框内左侧「打开 Pusa 浏览器」图标。
+pub(crate) const WEB_TITLEBAR_PATH_ICON_LEFT: &str = "absolute left-[3px] top-1/2 -translate-y-1/2 w-[20px] h-[20px] p-0 border-0 bg-transparent inline-flex items-center justify-center text-[var(--brand-light)] cursor-pointer transition-[color] duration-150 hover:text-brand";
+
+/// 输入框内右侧「复制分享链接」图标。
+pub(crate) const WEB_TITLEBAR_PATH_ICON_RIGHT: &str = "absolute right-[3px] top-1/2 -translate-y-1/2 w-[20px] h-[20px] p-0 border-0 bg-transparent inline-flex items-center justify-center text-[var(--brand-light)] cursor-pointer transition-[color] duration-150 hover:text-brand";
 
 /// 标题栏按钮。
 pub(crate) const WEB_TITLEBAR_BTN: &str = "h-[20px] px-[6px] py-0 border-0 rounded-[4px] text-brand text-[12px] font-extrabold leading-none bg-transparent cursor-default transition-[background,color] duration-150 hover:bg-[var(--border-color-light)]";
@@ -1470,6 +1462,7 @@ pub(crate) const DIFF_TEXT: &str = "min-w-0 pr-[0.4rem] whitespace-pre font-mono
 // ——————————————————————————— 控制台三栏骨架 ———————————————————————————
 
 /// 应用根容器（`overflow-hidden` 是常态；菜单/浮层打开时由 `:has()` 放开，见 app.css）。
+/// Web 版在 console.rs rsx! 里单独写完整字面量（含 pt-[34px]），让 Tailwind 能扫到。
 pub(crate) const CONSOLE_ROOT: &str =
     "group/root relative flex flex-1 min-h-0 overflow-hidden text-secondary-1 data-[resizing=true]:cursor-col-resize data-[resizing=true]:select-none";
 
@@ -1483,7 +1476,7 @@ pub(crate) const SIDEBAR_SHUTTING: &str = "pointer-events-none will-change-[flex
 pub(crate) const SIDEBAR_HIDDEN: &str = "min-w-0! max-w-0! w-0! flex-[0_0_0]! overflow-hidden opacity-0 -translate-x-[18px] border-r-0 border-r-transparent pointer-events-none";
 
 /// 侧栏滚动区（左上柔光 + 竖向渐变底）。
-pub(crate) const SIDEBAR_SCROLL: &str = "flex-1 overflow-y-auto px-4 pt-0 pb-6 flex flex-col gap-6 bg-[radial-gradient(circle_at_10%_5%,var(--ac-color-4285f42e),transparent_20%),linear-gradient(180deg,var(--primary-color-1),var(--primary-color-1))]";
+pub(crate) const SIDEBAR_SCROLL: &str = "flex-1 overflow-y-auto px-4 pt-0 pb-6 flex flex-col gap-2 bg-[radial-gradient(circle_at_10%_5%,var(--ac-color-4285f42e),transparent_20%),linear-gradient(180deg,var(--primary-color-1),var(--primary-color-1))]";
 
 /// 顶部图标导航条（与中间标签栏同高）。
 pub(crate) const SIDEBAR_NAV: &str =
@@ -1612,14 +1605,20 @@ pub(crate) const CENTER_EMPTY_KBD: &str = "inline-flex items-center justify-cent
 /// 内嵌浏览器面板。
 pub(crate) const WEB_BROWSER_PANE: &str = "flex flex-col min-h-0 h-full w-full box-border overflow-hidden bg-[var(--primary-color-1,#f1f5f9)] dark:bg-[#141416]";
 
-/// 内嵌浏览器地址栏。
-pub(crate) const WEB_BROWSER_BAR: &str = "flex gap-2 items-center flex-none px-3 py-2 box-border";
+/// 内嵌浏览器地址栏（尚未访问时显示）。
+pub(crate) const WEB_BROWSER_BAR: &str = "flex items-center flex-none px-3 py-2 box-border";
 
-/// 地址输入框。
-pub(crate) const WEB_BROWSER_INPUT: &str = "flex-1 min-w-0 px-[0.85rem] py-[0.4rem] border border-border rounded-full bg-white text-inherit text-[0.8125rem] leading-[1.4] outline-none box-border transition-[border-color] duration-150 ease-out focus:border-border-hover dark:bg-[#1c1c20] dark:text-[#f5f5f7]";
+/// 访问过页面后：完全隐藏（由标签栏「显示搜索栏」菜单唤出）。
+pub(crate) const WEB_BROWSER_BAR_HIDDEN: &str = "h-0 flex-none overflow-hidden pointer-events-none";
 
-/// 「前往」按钮（与聊天发送钮同色）。
-pub(crate) const WEB_BROWSER_GO: &str = "flex-none px-[0.95rem] py-[0.4rem] border-0 rounded-full inline-flex items-center justify-center text-[0.8125rem] font-[650] text-white bg-[var(--search-button)] cursor-pointer transition-[background,color] duration-150 ease-out hover:bg-[var(--search-button-hover)]";
+/// 地址输入框容器（纸飞机图标定位用）。
+pub(crate) const WEB_BROWSER_INPUT_WRAP: &str = "relative flex-1 min-w-0";
+
+/// 地址输入框（右侧留出纸飞机图标位置）。
+pub(crate) const WEB_BROWSER_INPUT: &str = "w-full min-w-0 pl-[0.85rem] pr-[2.35rem] py-[0.4rem] border border-border rounded-full bg-white text-inherit text-[0.8125rem] leading-[1.4] outline-none box-border transition-[border-color] duration-150 ease-out focus:border-border-hover dark:bg-[#1c1c20] dark:text-[#f5f5f7]";
+
+/// 输入框内的「前往」纸飞机图标（纯图标，无按钮背景）。
+pub(crate) const WEB_BROWSER_GO: &str = "absolute right-[0.55rem] top-1/2 -translate-y-1/2 w-[22px] h-[22px] p-0 border-0 rounded-full inline-flex items-center justify-center bg-transparent text-[var(--search-button)] cursor-pointer transition-[color] duration-150 hover:text-[var(--search-button-hover)]";
 
 /// 页面 iframe。
 pub(crate) const WEB_BROWSER_FRAME: &str = "flex-auto min-h-0 w-full border-0 bg-white";

@@ -4,7 +4,7 @@
 mod auth;
 mod plugins;
 
-use auth::{SessionStore, UserStore};
+use auth::{PluginTicketStore, SessionStore, UserStore};
 use axum::extract::{ConnectInfo, Extension, Path, Query, Request, State};
 use axum::http::Method;
 use axum::http::StatusCode;
@@ -22,7 +22,8 @@ use protocol::{
     EquippedSkillsDto, InstalledSkillsResponse, LiveAssetTradeHistoryDto, LiveAssetsDashboardDto,
     LlmConfigDto, LlmConfigUpsertBody, LlmCredentialUpsertBody, LlmStatusBody,
     LocalPluginListResponse, LoginRequest, LoginResponse, MeResponse, PersonaBody,
-    PersonaPolishRequest, PersonaPolishResponse, RoleCreateRequest, RoleDto, RoleUpdateRequest,
+    PersonaPolishRequest, PersonaPolishResponse, PluginAccessResponse, RoleCreateRequest, RoleDto,
+    RoleUpdateRequest,
     ServerIpDto, SkillEquipToggleRequest, SkillInstallRequest, SkillInstallResponse,
     SkillMarketQuery, SkillMarketResponse, SseEvent, SseFrame, StoredChatMessageDto,
     StrategyCreateRequest, StrategyDto, StrategyEvent, StrategyRunDto,
@@ -36,6 +37,7 @@ use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
@@ -45,6 +47,10 @@ use tracing::{info, instrument, warn};
 #[derive(Clone)]
 struct AppState {
     hub: Arc<TenantHub>,
+    /// 插件常驻服务（daemon）管理器。
+    daemons: plugins::PluginDaemonManager,
+    /// 插件 UI 短票据：只用于同源代理，不替代 Pusa 会话。
+    tickets: PluginTicketStore,
 }
 
 /// 多租户目录：`user_id` → 独立 `RuntimeContext`。
@@ -64,8 +70,8 @@ struct TenantHub {
     legacy_db: Option<PathBuf>,
     tenants: StdMutex<HashMap<String, RuntimeContext>>,
     scheduled: StdMutex<HashSet<String>>,
-    /// Web 文件浏览器的 jail 根目录；空字符串表示整个文件系统（管理员任意读写）。
-    fs_root: PathBuf,
+    /// Web 文件浏览器的 jail 根目录；Arc<Mutex<>> 支持运行时动态切换（Admin-only）。
+    fs_root: Arc<StdMutex<PathBuf>>,
 }
 
 impl TenantHub {
@@ -203,10 +209,12 @@ async fn main() -> anyhow::Result<()> {
             legacy_db,
             tenants: StdMutex::new(HashMap::new()),
             scheduled: StdMutex::new(HashSet::new()),
-            fs_root: PathBuf::from(
+            fs_root: Arc::new(StdMutex::new(PathBuf::from(
                 std::env::var("PUSA_FS_ROOT").unwrap_or_else(|_| String::from("/")),
-            ),
+            ))),
         }),
+        daemons: plugins::PluginDaemonManager::new(),
+        tickets: PluginTicketStore::default(),
     };
 
     // 预热/自检：在主线程打开一次核心库，避免「首个请求时才加载 dylib」把问题推迟到线上。
@@ -227,7 +235,6 @@ async fn main() -> anyhow::Result<()> {
     );
 
     let cors = CorsLayer::new()
-        .allow_origin(Any)
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
         .allow_headers(Any);
 
@@ -238,6 +245,14 @@ async fn main() -> anyhow::Result<()> {
         .route("/v1/about", get(about_info))
         .route("/v1/me", get(me))
         .route("/v1/plugins/local", get(local_plugins_list))
+        .route("/v1/plugins/:id/access", post(plugin_ui_access))
+        .route("/v1/plugins/:id/ui", any(plugin_ui_proxy))
+        .route("/v1/plugins/:id/ui/", any(plugin_ui_proxy))
+        .route("/v1/plugins/:id/ui/*path", any(plugin_ui_proxy))
+        .route("/v1/plugins/:id/daemon/start", post(plugin_daemon_start))
+        .route("/v1/plugins/:id/daemon/stop", post(plugin_daemon_stop))
+        .route("/v1/plugins/:id/daemon/status", get(plugin_daemon_status))
+        .route("/v1/plugins/:id/daemon/logs", get(plugin_daemon_logs))
         // Web 文件浏览器：按 role + allowed_tools 鉴权。管理员任意；普通用户需 Read / Write 权限。
         .route("/v1/fs/list", get(fs_list))
         .route("/v1/fs/read", get(fs_read))
@@ -245,6 +260,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/v1/fs/create", post(fs_create))
         .route("/v1/fs/rename", post(fs_rename))
         .route("/v1/fs/delete", delete(fs_delete))
+        .route("/v1/fs/root", get(fs_root_get).post(fs_root_set))
         .route("/v1/admin/tools", get(admin_tools))
         .route(
             "/v1/admin/users",
@@ -348,7 +364,7 @@ async fn main() -> anyhow::Result<()> {
         ))
         .layer(cors)
         .layer(middleware::from_fn(security_headers))
-        .with_state(state);
+        .with_state(state.clone());
 
     // 静态托管：`PUSA_WEB_DIR`（默认 `./web`）放 dx build 产出的 wasm 站点。
     // 未命中路由一律回 index.html，交给前端路由器处理深链接。
@@ -445,6 +461,7 @@ async fn auth_login(
 async fn auth_logout(State(state): State<AppState>, headers: HeaderMap) -> Json<serde_json::Value> {
     if let Some(token) = bearer_from_headers(&headers) {
         state.hub.sessions.revoke(&token);
+        state.tickets.revoke_session(&token);
     }
     Json(serde_json::json!({ "ok": true }))
 }
@@ -516,6 +533,7 @@ async fn admin_user_delete(
     require_admin(&user)?;
     state.hub.users.delete(&username).map_err(admin_error)?;
     state.hub.sessions.revoke_user(&username);
+    state.tickets.revoke_user(&username);
     info!(admin = %user.user, username = %username, "user deleted");
     Ok(Json(serde_json::json!({ "ok": true })))
 }
@@ -534,6 +552,7 @@ async fn admin_user_password(
         .set_password(&username, password)
         .map_err(admin_error)?;
     state.hub.sessions.revoke_user(&username);
+    state.tickets.revoke_user(&username);
     info!(admin = %user.user, username = %username, "user password reset");
     Ok(Json(ChangePasswordResponse {
         generated_password: generated,
@@ -554,6 +573,7 @@ async fn admin_user_enabled(
         .map_err(admin_error)?;
     if !body.enabled {
         state.hub.sessions.revoke_user(&username);
+        state.tickets.revoke_user(&username);
     }
     Ok(Json(serde_json::json!({ "ok": true })))
 }
@@ -595,6 +615,559 @@ async fn local_plugins_list(State(state): State<AppState>) -> Json<LocalPluginLi
     let found = plugins::list_local_plugins(&root);
     plugins::log_scan(&root, found.len());
     Json(LocalPluginListResponse { plugins: found })
+}
+
+// ============ 插件同源代理（短票据 + HttpOnly Cookie） ============
+
+const PLUGIN_TICKET_COOKIE: &str = "pusa_plugin_ticket";
+/// 插件代理注入的可信身份头；客户端自带同名头一律剥离。
+const PLUGIN_USER_HEADER: &str = "x-pusa-user";
+const PLUGIN_ROLES_HEADER: &str = "x-pusa-roles";
+const PLUGIN_TOKEN_HEADER: &str = "x-pusa-plugin-token";
+const PLUGIN_PROXY_MAX_BODY: usize = 2 * 1024 * 1024;
+
+fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(axum::http::header::COOKIE)?
+        .to_str()
+        .ok()?
+        .split(';')
+        .find_map(|kv| {
+            let (k, v) = kv.trim().split_once('=')?;
+            (k == name).then(|| v.to_string())
+        })
+}
+
+fn plugin_ticket_from_headers(headers: &HeaderMap) -> Option<String> {
+    cookie_value(headers, PLUGIN_TICKET_COOKIE)
+}
+
+fn plugin_id_from_ui_path(path: &str) -> Option<&str> {
+    let mut parts = path.trim_start_matches('/').split('/');
+    if parts.next()? != "v1" || parts.next()? != "plugins" {
+        return None;
+    }
+    let id = parts.next()?;
+    if parts.next()? != "ui" || id.is_empty() {
+        return None;
+    }
+    Some(id)
+}
+
+fn cookie_secure_from_headers(headers: &HeaderMap) -> bool {
+    if let Ok(v) = std::env::var("PUSA_COOKIE_SECURE") {
+        return matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+    }
+    headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("https"))
+}
+
+/// POST `/v1/plugins/:id/access`：校验 Pusa 会话后签发短票据并写入 HttpOnly Cookie。
+async fn plugin_ui_access(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    req: Request,
+) -> Result<Response, Response> {
+    let (user, role) = resolve_user(&state.hub, &req)
+        .map_err(|e| (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": e}))).into_response())?;
+
+    let root = plugins::extensions_root(&state.hub.root);
+    let access = plugins::plugin_access(&root, &id).ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error": "plugin_ui_not_available"})),
+        )
+            .into_response()
+    })?;
+    if access.admin_only && !role.is_admin() {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error": "forbidden"})),
+        )
+            .into_response());
+    }
+
+    let session_token = bearer_from_headers(req.headers()).ok_or_else(|| {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error": "missing bearer token"})),
+        )
+            .into_response()
+    })?;
+    let ticket = state.tickets.issue(&user, &id, &session_token);
+    let secure = if cookie_secure_from_headers(req.headers()) {
+        "; Secure"
+    } else {
+        ""
+    };
+    // Cookie 路径放宽到插件根，兼容 /ui 无尾斜杠及其它子路径。
+    let cookie_path = format!("/v1/plugins/{id}/");
+    let cookie = format!(
+        "{}={}; Path={}; HttpOnly; SameSite=Lax; Max-Age={}{}",
+        PLUGIN_TICKET_COOKIE,
+        ticket,
+        cookie_path,
+        auth::PLUGIN_TICKET_TTL_SECS,
+        secure
+    );
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        axum::http::header::SET_COOKIE,
+        HeaderValue::from_str(&cookie).map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": format!("bad cookie: {e}")})),
+            )
+                .into_response()
+        })?,
+    );
+    let mcp = plugins::discover_plugin_mcp_preview(&root, &id, &user, role.is_admin()).await;
+    Ok((headers, Json(PluginAccessResponse {
+        url: format!("{}/", access.base_path),
+        expires_in: auth::PLUGIN_TICKET_TTL_SECS as u64,
+        mcp,
+    })).into_response())
+}
+
+/// 插件页面注入的输入框桥：插件只能调用 `window.pusa.sendToComposer(text)`。
+/// 没有 submit 参数，宿主收到后只填输入框、不自动发送。
+const PLUGIN_COMPOSER_BRIDGE_TEMPLATE: &str = r#"<script id="pusa-plugin-composer-bridge">
+(function () {
+  var PID = __PLUGIN_ID_JSON__;
+  if (window.pusa && window.pusa.__composerBridge) return;
+  window.pusa = window.pusa || {};
+  window.pusa.__composerBridge = true;
+  window.pusa.sendToComposer = function (text) {
+    parent.postMessage({
+      channel: "pusa-plugin-host",
+      type: "composer.insert",
+      pluginId: PID,
+      text: String(text == null ? "" : text)
+    }, "*");
+    return true;
+  };
+})();
+</script>
+"#;
+
+fn plugin_composer_bridge_html(plugin_id: &str) -> String {
+    let json = serde_json::to_string(plugin_id).unwrap_or_else(|_| "\"\"".to_string());
+    PLUGIN_COMPOSER_BRIDGE_TEMPLATE.replace("__PLUGIN_ID_JSON__", &json)
+}
+
+/// 把输入框桥脚本塞到 HTML 里：优先紧跟 `<head>`，其次 `<body>`，都没有就放最前面。
+fn inject_plugin_composer_bridge(html: &[u8], plugin_id: &str) -> Vec<u8> {
+    if html.is_empty() {
+        return Vec::new();
+    }
+    let lower = String::from_utf8_lossy(html).to_ascii_lowercase();
+    let at = ["<head", "<body"]
+        .iter()
+        .filter_map(|tag| lower.find(tag))
+        .min()
+        .and_then(|idx| lower[idx..].find('>').map(|end| idx + end + 1));
+    let anchor = at.unwrap_or(0);
+    let mut out = Vec::with_capacity(html.len() + 1024);
+    out.extend_from_slice(&html[..anchor]);
+    out.extend_from_slice(plugin_composer_bridge_html(plugin_id).as_bytes());
+    out.extend_from_slice(&html[anchor..]);
+    out
+}
+
+fn is_html_content_type(value: Option<&HeaderValue>) -> bool {
+    value
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("text/html"))
+}
+
+/// `/v1/plugins/:id/ui/*`：短票据鉴权后反向代理到内网插件容器。
+async fn plugin_ui_proxy(
+    State(state): State<AppState>,
+    req: Request,
+) -> Result<Response, Response> {
+    let id = plugin_id_from_ui_path(req.uri().path()).ok_or_else(|| {
+        (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "invalid plugin ui path"})))
+            .into_response()
+    })?.to_string();
+    let ticket = plugin_ticket_from_headers(req.headers()).ok_or_else(|| {
+        (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": "missing plugin ticket"}))).into_response()
+    })?;
+    let info = state.tickets.resolve(&ticket, &id).ok_or_else(|| {
+        (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": "invalid plugin ticket"}))).into_response()
+    })?;
+    let session = state.hub.sessions.resolve(&info.session_token).ok_or_else(|| {
+        (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": "session expired"}))).into_response()
+    })?;
+    let user = state.hub.users.find(&session.username).filter(|u| u.enabled).ok_or_else(|| {
+        (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": "invalid user"}))).into_response()
+    })?;
+
+    let root = plugins::extensions_root(&state.hub.root);
+    let access = plugins::plugin_access(&root, &id).ok_or_else(|| {
+        (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "plugin_ui_not_available"}))).into_response()
+    })?;
+    let prefix = format!("{}/", access.base_path);
+    let suffix = req
+        .uri()
+        .path()
+        .strip_prefix(&prefix)
+        .unwrap_or("")
+        .trim_start_matches('/')
+        .to_string();
+    // MCP 工具可由所有登录用户调用；插件页面其它路径仍沿用 manifest 的管理员限制。
+    let is_mcp_call = access.mcp_enabled
+        && access.mcp_allow_all_users
+        && suffix.trim_end_matches('/') == access.mcp_path;
+    if access.admin_only && !user.role.is_admin() && !is_mcp_call {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error": "forbidden"})),
+        )
+            .into_response());
+    }
+    let query = req
+        .uri()
+        .query()
+        .map(|q| format!("?{q}"))
+        .unwrap_or_default();
+    let target = format!("http://{}/{}{}", access.upstream, suffix, query);
+
+    let method = req.method().clone();
+    let headers_snapshot: Vec<(String, String)> = req
+        .headers()
+        .iter()
+        .filter_map(|(n, v)| Some((n.as_str().to_string(), v.to_str().ok()?.to_string())))
+        .collect();
+    let body = axum::body::to_bytes(req.into_body(), PLUGIN_PROXY_MAX_BODY)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({"error": format!("read body: {e}")})),
+            )
+                .into_response()
+        })?;
+
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error": format!("build client: {e}")})),
+        )
+            .into_response()
+    })?;
+    let mut upstream = client.request(
+        reqwest::Method::from_bytes(method.as_str().as_bytes()).unwrap_or(reqwest::Method::GET),
+        &target,
+    );
+    static STRIP: &[&str] = &[
+        "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+        "te", "trailers", "transfer-encoding", "upgrade", "content-length",
+        "authorization", "cookie", "set-cookie", "x-openai-api-key", "x-openai-base-url",
+        PLUGIN_USER_HEADER, PLUGIN_ROLES_HEADER, PLUGIN_TOKEN_HEADER,
+    ];
+    for (name, value) in &headers_snapshot {
+        if STRIP.iter().any(|h| name.eq_ignore_ascii_case(h)) {
+            continue;
+        }
+        upstream = upstream.header(name, value);
+    }
+    // 只由服务端注入身份，插件回调 Pusa 时才能证明「当前登录用户」。
+    upstream = upstream.header(PLUGIN_USER_HEADER, &session.username);
+    upstream = upstream.header(
+        PLUGIN_ROLES_HEADER,
+        if user.role.is_admin() { "admin" } else { "user" },
+    );
+    info!(plugin = %id, user = %session.username, path = %suffix, "plugin proxy request");
+    let up_resp = upstream.body(body).send().await.map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({"error": format!("plugin unreachable: {e}")})),
+        )
+            .into_response()
+    })?;
+
+    let status = up_resp.status();
+    let mut resp_headers = HeaderMap::new();
+    for (name, value) in up_resp.headers() {
+        let n = name.as_str();
+        if STRIP.iter().any(|h| n.eq_ignore_ascii_case(h))
+            || n.eq_ignore_ascii_case("access-control-allow-origin")
+            || n.eq_ignore_ascii_case("x-frame-options")
+        {
+            continue;
+        }
+        if let Ok(v) = value.to_str() {
+            if let Ok(hv) = HeaderValue::from_str(v) {
+                resp_headers.insert(name.clone(), hv);
+            }
+        }
+    }
+    resp_headers.insert(
+        axum::http::header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("frame-ancestors 'self'"),
+    );
+    resp_headers.insert(
+        axum::http::header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    let bytes = up_resp.bytes().await.map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({"error": format!("read plugin response: {e}")})),
+        )
+            .into_response()
+    })?;
+    let should_inject = status == StatusCode::OK
+        && is_html_content_type(resp_headers.get(axum::http::header::CONTENT_TYPE));
+    let bytes = if should_inject {
+        inject_plugin_composer_bridge(&bytes, &id)
+    } else {
+        bytes.to_vec()
+    };
+    let mut resp = Response::new(axum::body::Body::from(bytes));
+    *resp.status_mut() = status;
+    *resp.headers_mut() = resp_headers;
+    Ok(resp)
+}
+
+// ============ 插件常驻服务（daemon）管理 ============
+// 注意：daemon 的启动/停止是 admin-only。所有路由都需要 admin 鉴权。
+
+/// POST `/v1/plugins/:id/daemon/start`：启动插件常驻服务。
+async fn plugin_daemon_start(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    req: Request,
+) -> Result<Json<plugins::DaemonStatus>, Response> {
+    let (user, role) = resolve_user(&state.hub, &req).map_err(|e| {
+        (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": e}))).into_response()
+    })?;
+    if !role.is_admin() {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error": "admin_required"})),
+        )
+            .into_response());
+    }
+    let extensions_dir = plugins::extensions_root(&state.hub.root);
+    match state.daemons.start(&extensions_dir, &id) {
+        Ok(status) => Ok(Json(status)),
+        Err(e) => Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": e})),
+        )
+            .into_response()),
+    }
+}
+
+/// POST `/v1/plugins/:id/daemon/stop`：停止插件常驻服务。
+async fn plugin_daemon_stop(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    req: Request,
+) -> Result<Json<plugins::DaemonStatus>, Response> {
+    let (user, role) = resolve_user(&state.hub, &req).map_err(|e| {
+        (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": e}))).into_response()
+    })?;
+    if !role.is_admin() {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error": "admin_required"})),
+        )
+            .into_response());
+    }
+    match state.daemons.stop(&id) {
+        Ok(status) => Ok(Json(status)),
+        Err(e) => Err((
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error": e})),
+        )
+            .into_response()),
+    }
+}
+
+/// GET `/v1/plugins/:id/daemon/status`：查询运行状态。
+async fn plugin_daemon_status(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    req: Request,
+) -> Result<Json<plugins::DaemonStatus>, Response> {
+    let (user, role) = resolve_user(&state.hub, &req).map_err(|e| {
+        (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": e}))).into_response()
+    })?;
+    if !role.is_admin() {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error": "admin_required"})),
+        )
+            .into_response());
+    }
+    let status = state
+        .daemons
+        .status(&id)
+        .unwrap_or(plugins::DaemonStatus {
+            running: false,
+            port: None,
+            pid: None,
+            uptime_secs: None,
+            health_ok: None,
+        });
+    Ok(Json(status))
+}
+
+#[derive(Debug, Deserialize)]
+struct DaemonLogsQuery {
+    #[serde(default = "default_log_lines")]
+    lines: usize,
+}
+fn default_log_lines() -> usize {
+    200
+}
+
+/// GET `/v1/plugins/:id/daemon/logs?lines=200`：读 daemon 日志（最后 N 行）。
+async fn plugin_daemon_logs(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<DaemonLogsQuery>,
+    req: Request,
+) -> Result<Json<serde_json::Value>, Response> {
+    let (user, role) = resolve_user(&state.hub, &req).map_err(|e| {
+        (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": e}))).into_response()
+    })?;
+    if !role.is_admin() {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error": "admin_required"})),
+        )
+            .into_response());
+    }
+    match state.daemons.logs(&id, q.lines.max(10).min(2000)) {
+        Ok(logs) => Ok(Json(serde_json::json!({"logs": logs}))),
+        Err(e) => Err((
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error": e})),
+        )
+            .into_response()),
+    }
+}
+
+/// 反向代理 `/v1/plugins/:id/daemon/proxy/*path` → daemon 的 `http://127.0.0.1:<port>/*path`。
+/// Web 端浏览器无法直接访问容器内的 localhost，通过这个桥接。
+#[cfg(any())]
+async fn plugin_daemon_proxy(
+    State(state): State<AppState>,
+    Path((id, path)): Path<(String, String)>,
+    req: Request,
+) -> Result<Response, Response> {
+    // 鉴权：登录用户即可访问自己启动的 daemon
+    let _ = resolve_user(&state.hub, &req).map_err(|e| {
+        (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": e}))).into_response()
+    })?;
+
+    let Some(port) = state.daemons.port_of(&id) else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error": format!("「{id}」未运行")})),
+        )
+            .into_response());
+    };
+
+    // 提取 req 里需要的东西，再整体 move
+    let method = req.method().clone();
+    let headers_snapshot: Vec<(String, String)> = req.headers()
+        .iter()
+        .filter_map(|(n, v)| Some((n.as_str().to_string(), v.to_str().ok()?.to_string())))
+        .collect();
+
+    // 拼上游 URL：保留原始 query string
+    let target = format!(
+        "http://127.0.0.1:{port}/{path}{}",
+        req.uri().query().map(|q| format!("?{q}")).unwrap_or_default()
+    );
+
+    // 用 reqwest 转发（只代理 localhost，不走网络，所以自建 client 就行）
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": format!("build client: {e}")})),
+            )
+                .into_response()
+        })?;
+
+    let body_bytes = reqwest::Body::from(
+        axum::body::to_bytes(req.into_body(), usize::MAX)
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::BAD_GATEWAY,
+                    Json(serde_json::json!({"error": format!("read body: {e}")})),
+                )
+                    .into_response()
+            })?
+            .to_vec(),
+    );
+
+    let mut rb = client.request(
+        reqwest::Method::from_bytes(method.as_str().as_bytes()).unwrap_or(reqwest::Method::GET),
+        &target,
+    );
+
+    // 转发请求头（跳过 hop-by-hop）
+    static HOP_BY_HOP: &[&str] = &[
+        "host", "connection", "keep-alive", "proxy-authenticate",
+        "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade",
+        "content-length",
+    ];
+    for (name, value) in &headers_snapshot {
+        if HOP_BY_HOP.contains(&name.as_str()) { continue; }
+        rb = rb.header(name, value);
+    }
+    rb = rb.body(body_bytes);
+
+    let up_resp = rb.send().await.map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({"error": format!("daemon unreachable: {e}")})),
+        )
+            .into_response()
+    })?;
+
+    let status = up_resp.status();
+    let mut resp_headers = HeaderMap::new();
+    for (name, value) in up_resp.headers() {
+        if HOP_BY_HOP.contains(&name.as_str()) { continue; }
+        if let Ok(v) = value.to_str() {
+            if let Ok(hv) = HeaderValue::from_str(v) {
+                resp_headers.insert(name, hv);
+            }
+        }
+    }
+    // 确保浏览器能跨源访问（Web 前端调我们就是同源，所以主要是 daemon 自己设置时）
+    resp_headers.entry(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        .or_insert_with(|| HeaderValue::from_static("*"));
+
+    let body = up_resp.bytes().await.map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({"error": format!("read resp: {e}")})),
+        )
+            .into_response()
+    })?;
+
+    let mut resp = Response::new(body.into());
+    *resp.status_mut() = status;
+    *resp.headers_mut() = resp_headers;
+    Ok(resp)
 }
 
 async fn api_not_found() -> impl IntoResponse {
@@ -662,7 +1235,12 @@ fn resolve_user(hub: &TenantHub, req: &Request) -> Result<(String, UserRole), &'
 async fn auth_middleware(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
     let path = req.uri().path();
     // CORS 预检必须先于鉴权放行，否则跨域请求拿不到许可。
-    if req.method() == Method::OPTIONS || path == "/health" || path == "/v1/auth/login" {
+    // 插件 UI 走 HttpOnly 短票据 Cookie（iframe 无法携带 Bearer），由 plugin_ui_proxy 自行校验。
+    if req.method() == Method::OPTIONS
+        || path == "/health"
+        || path == "/v1/auth/login"
+        || plugin_id_from_ui_path(path).is_some()
+    {
         return next.run(req).await;
     }
 
@@ -685,6 +1263,7 @@ async fn auth_middleware(State(state): State<AppState>, mut req: Request, next: 
 
 /// 统一安全响应头；`no-store` 防止令牌与用户数据落进浏览器/代理缓存。
 async fn security_headers(req: Request, next: Next) -> Response {
+    let plugin_ui = plugin_id_from_ui_path(req.uri().path()).is_some();
     let mut resp = next.run(req).await;
     let headers = resp.headers_mut();
     headers.insert(
@@ -693,7 +1272,7 @@ async fn security_headers(req: Request, next: Next) -> Response {
     );
     headers.insert(
         axum::http::header::X_FRAME_OPTIONS,
-        HeaderValue::from_static("DENY"),
+        HeaderValue::from_static(if plugin_ui { "SAMEORIGIN" } else { "DENY" }),
     );
     headers.insert(
         axum::http::header::REFERRER_POLICY,
@@ -1512,6 +2091,22 @@ async fn chat_stream(
         req.disabled_tools = Some(merged);
     }
 
+    // MCP 工具只由服务端按插件 manifest 发现；覆盖客户端传值，避免伪造工具或身份。
+    // preview_plugin_id 仅作为排序提示；非法 id 会被发现逻辑自然忽略。
+    let plugin_root = plugins::extensions_root(&state.hub.root);
+    let preferred = req.preview_plugin_id.clone();
+    req.mcp = Some(protocol::ChatMcpContext {
+        user: user.user.clone(),
+        tools: plugins::discover_mcp_tools_preferred(
+            &plugin_root,
+            &user.user,
+            user.role.is_admin(),
+            preferred.as_deref(),
+        )
+        .await,
+        preferred_plugin_id: preferred,
+    });
+
     let client_openai_key = optional_header_string(&headers, "x-openai-api-key");
     let client_openai_base = optional_header_string(&headers, "x-openai-base-url");
     // 客户端可经头注入临时 key / base；缺省则走服务端数据库或环境变量。
@@ -1611,11 +2206,14 @@ fn fs_resolve_path(hub: &TenantHub, raw: &str) -> anyhow::Result<PathBuf> {
         return Err(anyhow::anyhow!("invalid_path"));
     }
 
+    // clone 出来避免长期持锁
+    let fs_root = hub.fs_root.lock().unwrap().clone();
+
     let p = PathBuf::from(trimmed);
     let candidate = if p.is_absolute() {
         p
     } else {
-        hub.fs_root.join(trimmed)
+        fs_root.join(trimmed)
     };
 
     // 只有真实存在的路径才能 canonicalize；不存在时用 normalize（消掉 .. 和 ./）代替。
@@ -1625,10 +2223,10 @@ fn fs_resolve_path(hub: &TenantHub, raw: &str) -> anyhow::Result<PathBuf> {
     };
 
     // 若 fs_root 非空（显式设置了 jail），检查结果不逃出。
-    if !hub.fs_root.as_os_str().is_empty() && hub.fs_root != PathBuf::from("/") {
-        let jail = match hub.fs_root.canonicalize() {
+    if !fs_root.as_os_str().is_empty() && fs_root != PathBuf::from("/") {
+        let jail = match fs_root.canonicalize() {
             Ok(p) => p,
-            Err(_) => hub.fs_root.clone(),
+            Err(_) => fs_root.clone(),
         };
         if resolved != jail && !resolved.starts_with(&jail) {
             return Err(anyhow::anyhow!("path_outside_root"));
@@ -1790,4 +2388,102 @@ async fn fs_delete(
         std::fs::remove_file(&path).map_err(fs_err)?;
     }
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// GET `/v1/fs/root`：返回当前工作区根目录。所有登录用户可读。
+async fn fs_root_get(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, Response> {
+    let root = state.hub.fs_root.lock().unwrap().clone();
+    Ok(Json(serde_json::json!({
+        "root": root.to_string_lossy().to_string(),
+    })))
+}
+
+#[derive(Deserialize)]
+struct FsRootBody {
+    root: String,
+}
+
+/// POST `/v1/fs/root`：Admin-only，动态切换 Web 文件浏览器的 jail 根目录。
+async fn fs_root_set(
+    State(state): State<AppState>,
+    Extension(user): Extension<UserCtx>,
+    Json(body): Json<FsRootBody>,
+) -> Result<Json<Value>, Response> {
+    // Admin-only 鉴权
+    if !user.role.is_admin() {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error": "admin_required"})),
+        )
+            .into_response());
+    }
+
+    // 验证新路径存在且是目录
+    let new_root = PathBuf::from(body.root.trim());
+    if new_root.as_os_str().is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": "root_empty"})),
+        )
+            .into_response());
+    }
+    match std::fs::metadata(&new_root) {
+        Ok(m) if m.is_dir() => {}
+        Ok(_) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": "not_a_directory"})),
+            )
+                .into_response());
+        }
+        Err(_) => {
+            return Err((
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({"error": "directory_not_found"})),
+            )
+                .into_response());
+        }
+    }
+
+    let mut guard = state.hub.fs_root.lock().unwrap();
+    let old = guard.clone();
+    *guard = new_root.clone();
+    drop(guard);
+
+    info!(
+        old = %old.display(),
+        new = %new_root.display(),
+        actor = %user.user,
+        "fs_root changed"
+    );
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "root": new_root.to_string_lossy().to_string(),
+    })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plugin_ui_paths_extract_plugin_id() {
+        assert_eq!(
+            plugin_id_from_ui_path("/v1/plugins/factory-erp-ai/ui"),
+            Some("factory-erp-ai")
+        );
+        assert_eq!(
+            plugin_id_from_ui_path("/v1/plugins/factory-erp-ai/ui/"),
+            Some("factory-erp-ai")
+        );
+        assert_eq!(
+            plugin_id_from_ui_path("/v1/plugins/factory-erp-ai/ui/api/orders?q=1"),
+            Some("factory-erp-ai")
+        );
+        assert_eq!(plugin_id_from_ui_path("/v1/plugins/factory-erp-ai/access"), None);
+        assert_eq!(plugin_id_from_ui_path("/v1/plugins//ui"), None);
+    }
 }

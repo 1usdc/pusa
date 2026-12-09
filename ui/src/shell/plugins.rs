@@ -2,8 +2,7 @@
 
 use dioxus::prelude::*;
 use dioxus_free_icons::icons::ld_icons::{
-    LdCopy, LdDownload, LdExternalLink, LdFolderOpen, LdPlay, LdRefreshCw, LdSearch, LdSparkles,
-    LdTrash2,
+    LdCopy, LdDownload, LdExternalLink, LdFolderOpen, LdPlay, LdSearch, LdTrash2,
 };
 use dioxus_free_icons::Icon;
 use keyboard_types::Key;
@@ -50,6 +49,8 @@ pub struct PluginCard {
     pub daemon_port: Option<u16>,
     /// 常驻服务页面地址（点「启动」后在新标签页打开）。
     pub daemon_url: Option<String>,
+    /// manifest 声明 `access.mode = pusa_proxy` 时的同源 UI 入口。
+    pub proxy_url: Option<String>,
 }
 
 /// 常驻服务状态（详情页启停按钮的状态展示）。
@@ -90,30 +91,29 @@ impl DaemonUi {
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-fn is_vscode_plugin(id: &str) -> bool {
-    crate::desktop::plugins::is_vscode_extension_install(id)
-}
-
-#[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-fn is_vscode_plugin(_id: &str) -> bool {
-    false
-}
-
-#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-fn fetch_daemon_ui(id: &str) -> DaemonUi {
-    let status = crate::desktop::plugins::daemon_status(id);
+async fn fetch_daemon_ui(id: &str) -> DaemonUi {
+    let s = crate::desktop::plugins::daemon_status(id);
     DaemonUi {
-        state: status.state,
-        pid: status.pid,
-        port: status.port,
-        message: status.message,
-        log_path: status.log_path,
+        state: s.state.clone(),
+        port: s.port,
+        ..Default::default()
     }
 }
 
 #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-fn fetch_daemon_ui(_id: &str) -> DaemonUi {
-    DaemonUi::default()
+async fn fetch_daemon_ui(id: &str) -> DaemonUi {
+    match crate::web::auth::plugin_daemon_status(id).await {
+        Ok(json) => {
+            let running = json.get("running").and_then(|v| v.as_bool()).unwrap_or(false);
+            let port = json.get("port").and_then(|v| v.as_u64()).map(|p| p as u16);
+            DaemonUi {
+                state: if running { "running".into() } else { "stopped".into() },
+                port,
+                ..Default::default()
+            }
+        }
+        Err(_) => DaemonUi::default(),
+    }
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
@@ -122,18 +122,18 @@ async fn start_plugin_daemon(id: String) -> Result<(), String> {
 }
 
 #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-async fn start_plugin_daemon(_id: String) -> Result<(), String> {
-    Err("Web 端无法启动插件常驻服务，请使用桌面版。".into())
+async fn start_plugin_daemon(id: String) -> Result<(), String> {
+    crate::web::auth::plugin_daemon_start(&id).await.map(|_| ())
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-fn stop_plugin_daemon(id: &str) -> Result<(), String> {
+async fn stop_plugin_daemon(id: &str) -> Result<(), String> {
     crate::desktop::plugins::daemon_stop(id).map(|_| ())
 }
 
 #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-fn stop_plugin_daemon(_id: &str) -> Result<(), String> {
-    Err("Web 端无法管理插件常驻服务，请使用桌面版。".into())
+async fn stop_plugin_daemon(id: &str) -> Result<(), String> {
+    crate::web::auth::plugin_daemon_stop(id).await.map(|_| ())
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
@@ -153,33 +153,12 @@ fn plugin_available() -> bool {
 
 #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
 fn plugin_available() -> bool {
-    false
-}
-
-fn resolve_ai_model() -> String {
-    #[cfg(all(target_arch = "wasm32", feature = "web"))]
-    {
-        if let Some(saved) = crate::web::prefs::chat_model_get() {
-            let t = saved.trim();
-            if !t.is_empty() {
-                return t.to_string();
-            }
-        }
-    }
-    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-    {
-        if let Some(saved) = crate::desktop::files::chat_model_get() {
-            let t = saved.trim();
-            if !t.is_empty() {
-                return t.to_string();
-            }
-        }
-    }
-    "gpt-5.4".to_string()
+    true
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 fn to_card(item: crate::desktop::plugins::PluginItem) -> PluginCard {
+    let plugin_id = item.id.clone();
     PluginCard {
         install_key: format!("{}:{}", item.source.as_str(), item.id),
         id: item.id,
@@ -200,7 +179,8 @@ fn to_card(item: crate::desktop::plugins::PluginItem) -> PluginCard {
         daemon_url: item
             .daemon
             .as_ref()
-            .and_then(crate::desktop::plugins::daemon_page_url),
+            .and_then(|spec| crate::desktop::plugins::daemon_page_url(spec, &plugin_id)),
+        proxy_url: None,
     }
 }
 
@@ -246,6 +226,7 @@ async fn fetch_list_items(source: PluginListSource) -> Result<Vec<PluginCard>, S
                     daemon: p.can_daemon,
                     daemon_port: p.daemon_port,
                     daemon_url: None,
+                    proxy_url: p.proxy_url,
                 })
                 .collect())
         }
@@ -433,6 +414,7 @@ async fn run_openvsx_search(query: String) -> Result<Vec<PluginCard>, String> {
                 daemon: false,
                 daemon_port: None,
                 daemon_url: None,
+                proxy_url: None,
             })
         }
 
@@ -585,34 +567,6 @@ async fn run_uninstall(card: PluginCard) -> Result<(), String> {
     uninstall_installed_card(&card)
 }
 
-#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-async fn load_smart_ui_for(id: String) -> Result<Option<protocol::PluginSmartUiDto>, String> {
-    tokio::task::spawn_blocking(move || crate::desktop::plugins::load_smart_ui(&id))
-        .await
-        .unwrap_or_else(|e| Err(format!("读取智能 UI 失败：{e}")))
-}
-
-#[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-async fn load_smart_ui_for(_id: String) -> Result<Option<protocol::PluginSmartUiDto>, String> {
-    Ok(None)
-}
-
-#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-async fn generate_smart_ui_for(
-    id: String,
-    model: String,
-) -> Result<protocol::PluginSmartUiDto, String> {
-    crate::desktop::plugins::generate_smart_ui(&id, &model).await
-}
-
-#[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-async fn generate_smart_ui_for(
-    _id: String,
-    _model: String,
-) -> Result<protocol::PluginSmartUiDto, String> {
-    Err("智能 UI 仅桌面版可用。".into())
-}
-
 fn language_meta_label(card: &PluginCard) -> Option<String> {
     let lang = card.language.as_deref()?.trim();
     if lang.is_empty() || lang == "语法高亮" || lang == "语法高亮优先" {
@@ -726,7 +680,8 @@ fn PluginGlyph(icon_url: ReadSignal<Option<String>>, name: String, large: bool) 
             !s.is_empty()
                 && (s.starts_with("https://")
                     || s.starts_with("http://")
-                    || s.starts_with("file://"))
+                    || s.starts_with("file://")
+                    || s.starts_with("data:"))
         })
         .map(|s| s.to_string());
     let show_img = url.is_some() && !broken();
@@ -773,24 +728,23 @@ pub fn PluginDetailPane(
     catalog: Signal<Vec<PluginCard>>,
     mut refresh_tick: Signal<u64>,
     on_uninstalled: EventHandler<String>,
-    /// `(plugin_id, command)`：在 pusa 专用终端中执行。
-    on_run_in_terminal: EventHandler<(String, String)>,
-    /// `(tab_id, title, url)`：在中间栏新标签页打开插件服务页面（启动成功后触发）。
-    on_open_service: EventHandler<(String, String, String)>,
+    /// `(tab_id, title, url, plugin_id)`：在中间栏新标签页打开插件服务页面（启动成功后触发）。
+    on_open_service: EventHandler<(String, String, String, Option<String>)>,
 ) -> Element {
     let toast = super::toast::use_toast();
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    let chrome = use_context::<crate::web::ShellChromeCtx>();
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    let daemon_allowed = (chrome.me)().is_some_and(|me| me.is_admin);
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+    let daemon_allowed = true;
     let mut installing = use_signal(|| None::<String>);
     let mut uninstalling = use_signal(|| None::<String>);
-    let mut smart_ui = use_signal(|| None::<protocol::PluginSmartUiDto>);
-    let mut smart_ui_visible = use_signal(|| false);
-    let mut smart_ui_busy = use_signal(|| false);
-    let mut smart_ui_running = use_signal(|| None::<String>);
-    // 智能 UI：只自动读缓存，不自动调模型；生成必须用户点按钮确认。
-    let mut smart_ui_checked = use_signal(|| None::<String>);
-    let mut smart_ui_error = use_signal(|| None::<String>);
     // 常驻服务：状态 + 操作中标记 + 轮询 tick（1.5s 一次）。
     let mut daemon_status = use_signal(|| None::<DaemonUi>);
     let mut daemon_busy = use_signal(|| false);
+    // 插件代理入口：申请短票据后把同源 URL 交给中间栏。
+    let mut proxy_busy = use_signal(|| false);
     #[allow(unused_mut)]
     let mut daemon_tick = use_signal(|| 0u64);
 
@@ -813,78 +767,21 @@ pub fn PluginDetailPane(
                 daemon_status.set(None);
                 return;
             };
-            if !card.daemon || !card.installed || !plugin_available() {
+            #[cfg(all(target_arch = "wasm32", feature = "web"))]
+            let daemon_allowed = (chrome.me)().is_some_and(|me| me.is_admin);
+            #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+            let daemon_allowed = true;
+            if !card.daemon || !card.installed || !plugin_available() || !daemon_allowed {
                 daemon_status.set(None);
                 return;
             }
             let id = card.id.clone();
-            let next = fetch_daemon_ui(&id);
-            daemon_status.set(Some(next));
-        }
-    });
-
-    // 打开已安装应用详情时：只读本地缓存（`.pusa-smart-ui.json`），没有缓存就提示用户手动生成。
-    // 自动生成会让每次详情页 / 每次目录刷新都发一次模型请求（失败时更会反复重试），所以彻底关掉。
-    use_effect({
-        let plugin_key = plugin_key.clone();
-        move || {
-            let key = plugin_key.clone();
-            let Some(card) = catalog().into_iter().find(|c| c.install_key == key) else {
-                return;
-            };
-            if !card.installed || !plugin_available() {
-                return;
-            }
-            let id = card.id.clone();
-            // VS Code / Open VSX 扩展没有可执行脚本面板，跳过。
-            if is_vscode_plugin(&id) {
-                return;
-            }
-            // 同一个插件只检查一次缓存，避免随目录刷新反复读取。
-            if smart_ui_checked().as_deref() == Some(id.as_str()) {
-                return;
-            }
-            smart_ui_checked.set(Some(id.clone()));
             spawn(async move {
-                match load_smart_ui_for(id).await {
-                    Ok(Some(dto)) => {
-                        smart_ui.set(Some(dto));
-                        smart_ui_visible.set(true);
-                    }
-                    Ok(None) => {
-                        // 没有缓存：不生成、不打扰，交给详情页里的「生成智能 UI」按钮。
-                        smart_ui_visible.set(false);
-                    }
-                    Err(e) => smart_ui_error.set(Some(e)),
-                }
+                let next = fetch_daemon_ui(&id).await;
+                daemon_status.set(Some(next));
             });
         }
     });
-
-    // 手动生成（唯一的模型调用入口）：不重试，失败把原因留在面板里。
-    let mut request_smart_ui = move |id: String| {
-        if smart_ui_busy() {
-            return;
-        }
-        smart_ui_busy.set(true);
-        smart_ui_error.set(None);
-        toast.info("正在扫描项目并生成智能 UI…");
-        let model = resolve_ai_model();
-        spawn(async move {
-            match generate_smart_ui_for(id.clone(), model).await {
-                Ok(dto) => {
-                    smart_ui.set(Some(dto));
-                    smart_ui_visible.set(true);
-                    toast.success("智能 UI 已生成并缓存");
-                }
-                Err(e) => {
-                    smart_ui_error.set(Some(e.clone()));
-                    toast.error(format!("智能 UI 生成失败：{e}"));
-                }
-            }
-            smart_ui_busy.set(false);
-        });
-    };
 
     let card = catalog().into_iter().find(|c| c.install_key == plugin_key);
 
@@ -899,11 +796,11 @@ pub fn PluginDetailPane(
                     let card_open = card.clone();
                     let card_copy = card.clone();
                     let card_uninstall = card.clone();
-                    let card_smart = card.clone();
                     let card_daemon_start = card.clone();
                     let card_daemon_stop = card.clone();
                     let card_daemon_log = card.clone();
                     let card_daemon_open = card.clone();
+                    let card_proxy = card.clone();
                     let homepage = card.homepage.clone();
                     let name = card.name.clone();
                     let path = detail_install_path(&card);
@@ -913,7 +810,6 @@ pub fn PluginDetailPane(
                     let available = plugin_available();
                     // 内置插件随 App 发布（只读），不提供卸载入口。
                     let is_bundled = card.source_label == "内置";
-                    let smart_ui_id = card.id.clone();
                     rsx! {
                         div { class: crate::shell::style::SKILL_DETAIL,
                             div { class: crate::shell::style::SKILL_DETAIL_HEAD,
@@ -935,7 +831,7 @@ pub fn PluginDetailPane(
                                     span { class: "px-2 py-[0.22rem] rounded-full text-secondary-3 bg-primary-1 text-[0.68rem] font-[850]", "{meta}" }
                                 }
                             }
-                            if card.daemon && installed && available {
+                            if card.daemon && installed && available && daemon_allowed {
                                 {
                                     let status = daemon_status().unwrap_or_default();
                                     let running = status.active();
@@ -946,6 +842,7 @@ pub fn PluginDetailPane(
                                             format!("plugin-service:{}", card_daemon_open.id),
                                             format!("{} · 服务", card_daemon_open.name),
                                             url,
+                                            Some(card_daemon_open.id.clone()),
                                         )
                                     });
                                     let service_tab_start = service_tab.clone();
@@ -981,13 +878,13 @@ pub fn PluginDetailPane(
                                                                     match start_plugin_daemon(id.clone()).await {
                                                                         Ok(_) => {
                                                                             toast.info("常驻服务已启动");
-                                                                            if let Some((tab_id, title, url)) = service_tab_async.clone() {
-                                                                                on_open_service.call((tab_id, title, url));
+                                                                            if let Some((tab_id, title, url, plugin_id)) = service_tab_async.clone() {
+                                                                                on_open_service.call((tab_id, title, url, plugin_id));
                                                                             }
                                                                         }
                                                                         Err(e) => toast.error(format!("启动失败：{e}")),
                                                                     }
-                                                                    daemon_status.set(Some(fetch_daemon_ui(&id)));
+                                                                    daemon_status.set(Some(fetch_daemon_ui(&id).await));
                                                                     daemon_busy.set(false);
                                                                 });
                                                             },
@@ -1006,29 +903,29 @@ pub fn PluginDetailPane(
                                                                 daemon_busy.set(true);
                                                                 let id = stop_id.clone();
                                                                 spawn(async move {
-                                                                    match stop_plugin_daemon(&id) {
+                                                                    match stop_plugin_daemon(&id).await {
                                                                         Ok(_) => toast.info("常驻服务已关闭"),
                                                                         Err(e) => toast.error(format!("关闭失败：{e}")),
                                                                     }
-                                                                    daemon_status.set(Some(fetch_daemon_ui(&id)));
+                                                                    daemon_status.set(Some(fetch_daemon_ui(&id).await));
                                                                     daemon_busy.set(false);
                                                                 });
                                                             },
                                                             "关闭"
                                                         }
                                                     }
-                                                    if service_tab.is_some() {
+                                                    if running && service_tab.is_some() {
                                                         button {
                                                             r#type: "button",
                                                             class: crate::shell::style::DAEMON_BTN,
                                                             title: "在新标签页打开插件服务页面",
                                                             onclick: move |_| {
-                                                                if let Some((tab_id, title, url)) = service_tab_open.clone() {
-                                                                    on_open_service.call((tab_id, title, url));
+                                                                if let Some((tab_id, title, url, plugin_id)) = service_tab_open.clone() {
+                                                                    on_open_service.call((tab_id, title, url, plugin_id));
                                                                 }
                                                             },
                                                             Icon { icon: LdExternalLink }
-                                                            "页面"
+                                                            "访问主页"
                                                         }
                                                     }
                                                     button {
@@ -1052,133 +949,64 @@ pub fn PluginDetailPane(
                                     }
                                 }
                             }
-                            if installed && available && !is_vscode_plugin(&smart_ui_id) {
-                                if !smart_ui_visible() || smart_ui().is_none() {
-                                    if smart_ui_busy() {
-                                        div { class: crate::shell::style::SMART_UI_PANEL,
-                                            p { class: crate::shell::style::SMART_UI_LOADING_TEXT, "正在扫描项目并生成智能 UI…" }
-                                        }
-                                    } else if smart_ui_checked().as_deref() == Some(smart_ui_id.as_str()) {
-                                        div { class: crate::shell::style::SMART_UI_PANEL,
-                                            div { class: crate::shell::style::SMART_UI_HEAD,
-                                                div {
-                                                    h3 { class: crate::shell::style::SMART_UI_TITLE, "智能 UI" }
-                                                    p { class: crate::shell::style::SMART_UI_SUMMARY, "智能 UI 尚未生成，生成会调用一次模型并缓存结果" }
-                                                    if let Some(err) = smart_ui_error() {
-                                                        p { class: "mt-[0.35rem] mx-0 mb-0 text-[0.75rem] leading-[1.45] font-semibold text-[var(--ac-color-991b1b)]", "{err}" }
+                            if card.proxy_url.is_some() && installed && available {
+                                {
+                                    let proxy_id = card_proxy.id.clone();
+                                    let proxy_name = card_proxy.name.clone();
+                                    let open_proxy = on_open_service;
+                                    rsx! {
+                                        div { class: crate::shell::style::DAEMON_PANEL,
+                                            div { class: crate::shell::style::DAEMON_HEAD,
+                                                div { class: "flex items-center gap-[0.45rem] min-w-0",
+                                                    div { class: "min-w-0",
+                                                        h3 { class: crate::shell::style::DAEMON_TITLE, "插件服务" }
+                                                        p { class: crate::shell::style::DAEMON_STATUS, "经 Pusa 登录后同源访问" }
                                                     }
                                                 }
-                                                button {
-                                                    r#type: "button",
-                                                    class: crate::shell::style::SMART_UI_REGEN,
-                                                    disabled: smart_ui_busy(),
-                                                    title: "确认后扫描项目并生成智能 UI",
-                                                    onclick: {
-                                                        let id = smart_ui_id.clone();
-                                                        move |_| request_smart_ui(id.clone())
-                                                    },
-                                                    Icon {
-                                                        icon: LdSparkles,
-                                                        width: 14,
-                                                        height: 14,
-                                                        fill: "currentColor",
-                                                        class: "shrink-0",
-                                                    }
-                                                    "生成智能 UI"
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else if let Some(ui) = smart_ui() {
-                                    div { class: crate::shell::style::SMART_UI_PANEL,
-                                        div { class: crate::shell::style::SMART_UI_HEAD,
-                                            div {
-                                                h3 { class: crate::shell::style::SMART_UI_TITLE, "{ui.title}" }
-                                                if !ui.summary.is_empty() {
-                                                    p { class: crate::shell::style::SMART_UI_SUMMARY, "{ui.summary}" }
-                                                }
-                                            }
-                                            button {
-                                                r#type: "button",
-                                                class: crate::shell::style::SMART_UI_REGEN,
-                                                title: "重新扫描并生成",
-                                                disabled: smart_ui_busy() || smart_ui_running().is_some(),
-                                                onclick: {
-                                                    let id = card_smart.id.clone();
-                                                    move |_| {
-                                                        if smart_ui_busy() {
-                                                            return;
-                                                        }
-                                                        smart_ui_busy.set(true);
-                                                        toast.info("正在扫描项目并生成智能 UI…");
-                                                        let id = id.clone();
-                                                        let model = resolve_ai_model();
-                                                        spawn(async move {
-                                                            match generate_smart_ui_for(id, model).await {
-                                                                Ok(dto) => {
-                                                                    smart_ui.set(Some(dto));
-                                                                    smart_ui_visible.set(true);
-                                                                    toast.success("智能 UI 已重新生成并缓存");
+                                                div { class: "flex items-center gap-[0.4rem] shrink-0",
+                                                    button {
+                                                        r#type: "button",
+                                                        class: crate::shell::style::DAEMON_BTN,
+                                                        disabled: proxy_busy(),
+                                                        title: "申请短票据并在中间栏打开插件页面",
+                                                        onclick: move |_| {
+                                                            if proxy_busy() {
+                                                                return;
+                                                            }
+                                                            proxy_busy.set(true);
+                                                            let id = proxy_id.clone();
+                                                            let name = proxy_name.clone();
+                                                            let open = open_proxy.clone();
+                                                            spawn(async move {
+                                                                #[cfg(target_arch = "wasm32")]
+                                                                let result = crate::web::auth::plugin_access(&id).await;
+                                                                #[cfg(not(target_arch = "wasm32"))]
+                                                                let result: Result<protocol::PluginAccessResponse, String> =
+                                                                    Err("插件代理仅 Web 端可用".into());
+                                                                match result {
+                                                                    Ok(resp) => {
+                                                                        toast.info("已获取插件访问票据");
+                                                                        let mcp_ready = resp.mcp.status == "ready";
+                                                                        open.call((
+                                                                            format!("plugin-proxy:{id}"),
+                                                                            format!("{name} · 服务"),
+                                                                            resp.url,
+                                                                            Some(id.clone()),
+                                                                        ));
+                                                                        if !mcp_ready {
+                                                                            toast.warning(format!(
+                                                                                "MCP 不可用（{}），仅打开网页预览",
+                                                                                resp.mcp.status
+                                                                            ));
+                                                                        }
+                                                                    }
+                                                                    Err(e) => toast.error(format!("打开插件失败：{e}")),
                                                                 }
-                                                                Err(e) => {
-                                                                    toast.error(format!("生成失败：{e}"));
-                                                                }
-                                                            }
-                                                            smart_ui_busy.set(false);
-                                                        });
-                                                    }
-                                                },
-                                                Icon {
-                                                    icon: LdRefreshCw,
-                                                    width: 14,
-                                                    height: 14,
-                                                    fill: "currentColor",
-                                                    class: "shrink-0",
-                                                }
-                                                if smart_ui_busy() { "生成中" } else { "重新生成" }
-                                            }
-                                        }
-                                        div { class: crate::shell::style::SMART_UI_ACTIONS,
-                                            for action in ui.actions.iter() {
-                                                {
-                                                    let action_id = action.id.clone();
-                                                    let action_label = action.label.clone();
-                                                    let action_cmd = action.command.clone();
-                                                    let action_desc = action.description.clone().unwrap_or_default();
-                                                    let _action_detached = action.detached;
-                                                    let plugin_id = card_smart.id.clone();
-                                                    let title = if action_desc.is_empty() {
-                                                        action_cmd.clone()
-                                                    } else {
-                                                        format!("{action_desc}\n{action_cmd}")
-                                                    };
-                                                    rsx! {
-                                                        button {
-                                                            r#type: "button",
-                                                            class: crate::shell::style::SMART_UI_ACTION,
-                                                            title: "{title}",
-                                                            disabled: smart_ui_busy() || smart_ui_running().is_some(),
-                                                            onclick: move |_| {
-                                                                let id = plugin_id.clone();
-                                                                let cmd = action_cmd.clone();
-                                                                let aid = action_id.clone();
-                                                                smart_ui_running.set(Some(aid));
-                                                                on_run_in_terminal.call((id, cmd));
-                                                                smart_ui_running.set(None);
-                                                            },
-                                                            Icon {
-                                                                icon: LdPlay,
-                                                                width: 14,
-                                                                height: 14,
-                                                                fill: "currentColor",
-                                                                class: "shrink-0",
-                                                            }
-                                                            if smart_ui_running() == Some(action_id.clone()) {
-                                                                "执行中"
-                                                            } else {
-                                                                "{action_label}"
-                                                            }
-                                                        }
+                                                                proxy_busy.set(false);
+                                                            });
+                                                        },
+                                                        Icon { icon: LdExternalLink }
+                                                        "访问插件"
                                                     }
                                                 }
                                             }
@@ -1238,7 +1066,7 @@ pub fn PluginDetailPane(
                                                 r#type: "button",
                                                 class: crate::shell::style::BTN_SKILL_REMOVE,
                                                 title: "卸载",
-                                                disabled: uninstalling().is_some() || installing().is_some() || smart_ui_busy(),
+                                                disabled: uninstalling().is_some() || installing().is_some(),
                                                 onclick: move |_| {
                                                     let card = card_uninstall.clone();
                                                     let key = key_uninstall.clone();
@@ -1270,51 +1098,6 @@ pub fn PluginDetailPane(
                                                 } else {
                                                     "卸载"
                                                 }
-                                            }
-                                        }
-                                        button {
-                                            r#type: "button",
-                                            class: crate::shell::style::BTN_SKILL_EQUIP,
-                                            title: "查看智能 UI；没有缓存时展开生成按钮，由你确认后再生成",
-                                            disabled: smart_ui_busy() || uninstalling().is_some(),
-                                            onclick: {
-                                                let id = card_smart.id.clone();
-                                                move |_| {
-                                                    if smart_ui_busy() {
-                                                        return;
-                                                    }
-                                                    // 已有缓存：直接展示；没有缓存：展开提示面板，不自动调用模型。
-                                                    if smart_ui().is_some() {
-                                                        smart_ui_visible.set(true);
-                                                        return;
-                                                    }
-                                                    smart_ui_checked.set(Some(id.clone()));
-                                                    smart_ui_visible.set(false);
-                                                    let id = id.clone();
-                                                    spawn(async move {
-                                                        match load_smart_ui_for(id).await {
-                                                            Ok(Some(dto)) => {
-                                                                smart_ui.set(Some(dto));
-                                                                smart_ui_visible.set(true);
-                                                                toast.success("已加载智能 UI 缓存");
-                                                            }
-                                                            Ok(None) => {}
-                                                            Err(e) => smart_ui_error.set(Some(e)),
-                                                        }
-                                                    });
-                                                }
-                                            },
-                                            Icon {
-                                                icon: LdSparkles,
-                                                width: 15,
-                                                height: 15,
-                                                fill: "currentColor",
-                                                class: "shrink-0",
-                                            }
-                                            if smart_ui_busy() {
-                                                "生成中"
-                                            } else {
-                                                "智能UI"
                                             }
                                         }
                                     }

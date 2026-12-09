@@ -9,3 +9,13 @@ strip = true
 panic = "abort"
 codegen-units = 1
 incremental = false
+
+# fast 构建：保留增量与更多 codegen 单元，关闭 LTO，牺牲少量体积/性能换编译速度。
+[profile.release-fast]
+inherits = "release"
+opt-level = 2
+lto = false
+strip = true
+panic = "abort"
+codegen-units = 16
+incremental = true

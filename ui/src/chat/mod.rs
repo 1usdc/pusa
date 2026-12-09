@@ -23,7 +23,8 @@ pub use composer_ce::{
     ce_clear, ce_clear_now, ce_focus_end, ce_insert_chip, ce_insert_text, ce_restore_take,
     ce_set_html, ce_set_html_wait, ce_take, chip_html, compose_user_payload, composer_seed_html,
     composer_seed_html_from_segs, pending_has_path, pending_remove_ids, ComposerBridgeEvent,
-    COMPOSER_ROOT_EDIT, COMPOSER_ROOT_MAIN, INSTALL_BRIDGE_JS,
+    PluginComposerInsertEvent, COMPOSER_ROOT_EDIT, COMPOSER_ROOT_MAIN, INSTALL_BRIDGE_JS,
+    INSTALL_PLUGIN_COMPOSER_BRIDGE_JS,
 };
 pub use error_text::friendly_chat_error_message;
 #[cfg(target_arch = "wasm32")]

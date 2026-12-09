@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex as StdMutex;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tracing::info;
 
@@ -515,6 +515,76 @@ impl SessionStore {
     }
 }
 
+/// 插件 UI 票据有效期：与 Pusa 会话一致，避免切换标签后 iframe 重载时 Cookie 已过期。
+/// 代理每次请求仍会校验原会话与用户状态，登出/改密也会撤销票据。
+pub const PLUGIN_TICKET_TTL_SECS: i64 = DEFAULT_SESSION_TTL_SECS as i64;
+
+/// 插件短票据里绑定的身份；每次代理请求都会再校验原 Pusa 会话与用户状态。
+#[derive(Debug, Clone)]
+pub struct PluginTicketInfo {
+    pub username: String,
+    pub plugin_id: String,
+    pub session_token: String,
+    pub expires_at: i64,
+}
+
+/// 插件 UI 短票据表。
+#[derive(Debug, Default, Clone)]
+pub struct PluginTicketStore {
+    tickets: Arc<StdMutex<HashMap<String, PluginTicketInfo>>>,
+}
+
+impl PluginTicketStore {
+    /// 签发一次性用途的短票据；票据只在指定插件的代理路径下有效。
+    pub fn issue(
+        &self,
+        username: &str,
+        plugin_id: &str,
+        session_token: &str,
+    ) -> String {
+        let mut buf = [0u8; 32];
+        OsRng.fill_bytes(&mut buf);
+        let ticket = hex::encode(buf);
+        let info = PluginTicketInfo {
+            username: username.to_string(),
+            plugin_id: plugin_id.to_string(),
+            session_token: session_token.to_string(),
+            expires_at: now_secs() + PLUGIN_TICKET_TTL_SECS,
+        };
+        if let Ok(mut tickets) = self.tickets.lock() {
+            let now = now_secs();
+            tickets.retain(|_, t| t.expires_at > now);
+            tickets.insert(ticket.clone(), info);
+        }
+        ticket
+    }
+
+    /// 校验票据与插件 id 是否匹配；过期即清除。
+    pub fn resolve(&self, ticket: &str, plugin_id: &str) -> Option<PluginTicketInfo> {
+        let mut tickets = self.tickets.lock().ok()?;
+        let info = tickets.get(ticket)?.clone();
+        if info.expires_at <= now_secs() || info.plugin_id != plugin_id {
+            tickets.remove(ticket);
+            return None;
+        }
+        Some(info)
+    }
+
+    /// 用户被禁用/重置密码时撤销其全部插件票据。
+    pub fn revoke_user(&self, username: &str) {
+        if let Ok(mut tickets) = self.tickets.lock() {
+            tickets.retain(|_, t| t.username != username);
+        }
+    }
+
+    /// 会话登出时撤销绑定该会话的插件票据。
+    pub fn revoke_session(&self, session_token: &str) {
+        if let Ok(mut tickets) = self.tickets.lock() {
+            tickets.retain(|_, t| t.session_token != session_token);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -611,5 +681,30 @@ mod tests {
             .set_allowed_tools("alice", Some(&["Bogus".to_string()]))
             .is_err());
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn plugin_ticket_is_scoped_and_revocable() {
+        let store = PluginTicketStore::default();
+        let ticket = store.issue("alice", "factory-erp-ai", "session-1");
+
+        assert!(store.resolve(&ticket, "factory-erp-ai").is_some());
+        // 票据绑定插件 id；拿去访问别的插件会直接作废。
+        assert!(store.resolve(&ticket, "other-plugin").is_none());
+
+        let ticket = store.issue("alice", "factory-erp-ai", "session-1");
+        assert!(store.resolve(&ticket, "factory-erp-ai").is_some());
+        store.revoke_session("session-1");
+        assert!(store.resolve(&ticket, "factory-erp-ai").is_none());
+    }
+
+    #[test]
+    fn plugin_ticket_revoke_user() {
+        let store = PluginTicketStore::default();
+        let ticket = store.issue("alice", "factory-erp-ai", "session-1");
+        assert!(store.resolve(&ticket, "factory-erp-ai").is_some());
+
+        store.revoke_user("alice");
+        assert!(store.resolve(&ticket, "factory-erp-ai").is_none());
     }
 }

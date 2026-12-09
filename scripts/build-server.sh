@@ -12,6 +12,9 @@
 #   PLATFORM=linux/arm64 bash scripts/build-server.sh    # 兼容旧变量，只构建一个架构
 #   OUT_DIR=/tmp/out bash scripts/build-server.sh
 #   SKIP_WEB=1 bash scripts/build-server.sh              # 复用已有 web 产物
+#   NO_FORCE=1 bash scripts/build-server.sh              # 关闭默认强制重编译（复用 Cargo 缓存）
+#   bash scripts/build-server.sh fast                    # fast：不清缓存 + sccache + [profile.release-fast]
+# 默认 FORCE=1：先清 Cargo/dx 缓存和旧 web 产物，避免拿到过期 wasm/二进制。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,6 +23,47 @@ cd "${ROOT}"
 OUT="${OUT_DIR:-${ROOT}/dist/server}"
 OUT_REL="${OUT#${ROOT}/}"
 IMAGE="${PUSA_BUILD_IMAGE:-rust:1.96-bookworm}"
+
+# 默认 full：清掉 Cargo/dx 缓存和旧 web 产物，避免“源码没变”的假命中。
+# fast：保留 Cargo 目标缓存，并用 sccache 加速宿主机侧的 Rust 编译（dx build）。
+# 需要复用缓存但不用 sccache 时可设 NO_FORCE=1；只复用 web 时仍可用 SKIP_WEB=1。
+MODE="${1:-${MODE:-full}}"
+if [[ "${MODE}" == "fast" ]]; then
+  FORCE=0
+  if ! command -v sccache >/dev/null 2>&1; then
+    echo "error: fast 模式需要 sccache，但未在 PATH 中找到（command -v sccache）" >&2
+    exit 1
+  fi
+  export RUSTC_WRAPPER=sccache
+  export SCCACHE_DIR="${SCCACHE_DIR:-${HOME}/.cache/sccache}"
+  echo "==> fast 模式：保留 Cargo 缓存，RUSTC_WRAPPER=sccache（缓存目录 ${SCCACHE_DIR}）"
+else
+  FORCE="${FORCE:-1}"
+fi
+
+# profile：fast 用 [profile.release-fast]，默认用 release。
+if [[ "${MODE}" == "fast" ]]; then
+  CARGO_PROFILE_ARGS=(--profile release-fast)
+  PROFILE_FLAG="--profile release-fast"
+  PROFILE_DIR="release-fast"
+  DX_PROFILE_ARGS=(--profile release-fast)
+else
+  CARGO_PROFILE_ARGS=(--release)
+  PROFILE_FLAG="--release"
+  PROFILE_DIR="release"
+  DX_PROFILE_ARGS=(--release)
+fi
+# dx 0.7 即使 --profile release-fast，产物目录仍是 target/dx/web/release/
+WEB_OUT="target/dx/web/release/web/public"
+
+if [[ "${FORCE}" == "1" ]]; then
+  echo "==> 强制重编译（FORCE=1；NO_FORCE=1 可关闭）"
+  cargo clean --workspace 2>/dev/null || true
+  cargo clean --manifest-path pusa-core/Cargo.toml 2>/dev/null || true
+  if [[ "${SKIP_WEB:-0}" != "1" ]]; then
+    rm -rf "${OUT}/web" "${ROOT}/target/dx/web/release"
+  fi
+fi
 
 if [[ -n "${PLATFORM:-}" ]]; then
   PLATFORMS="${PLATFORM}"
@@ -59,8 +103,7 @@ else
     echo "error: 缺少 dx（dioxus-cli）：curl -sSL http://dioxus.dev/install.sh | sh" >&2
     exit 1
   fi
-  (cd web && dx build --release --platform web --features same-origin-api)
-  WEB_OUT="target/dx/web/release/web/public"
+  (cd web && dx build "${DX_PROFILE_ARGS[@]}" --platform web --features same-origin-api)
   [[ -f "${WEB_OUT}/index.html" ]] || {
     echo "error: 未找到 ${WEB_OUT}/index.html" >&2
     exit 1
@@ -78,8 +121,8 @@ for p in "${PLATFORM_LIST[@]}"; do
 
   echo "==> 2/2 构建 server + libpusa_core.so（${p} / ${TRIPLE}）"
   if [[ "$(uname -s)" == "Linux" && -n "${HOST_ARCH}" && "${HOST_ARCH}" == "${ARCH}" ]]; then
-    (cd pusa-core && cargo build --release)
-    cargo build --release -p server
+    (cd pusa-core && cargo build "${CARGO_PROFILE_ARGS[@]}")
+    cargo build "${CARGO_PROFILE_ARGS[@]}" -p server
   else
     command -v docker >/dev/null 2>&1 || {
       echo "error: 构建 ${p} 需要 docker（当前 $(uname -s)/$(uname -m) 与目标架构不同）" >&2
@@ -88,17 +131,24 @@ for p in "${PLATFORM_LIST[@]}"; do
     # 用非 login shell：bash -l 会重读 /etc/profile，丢掉镜像 PATH 里的 /usr/local/cargo/bin
     docker run --rm --platform "${p}" \
       -e OUT_REL="${OUT_REL}" \
-      -v "${ROOT}":/src -w /src \
+      -e PROFILE_FLAG="${PROFILE_FLAG}" \
+      -e PROFILE_DIR="${PROFILE_DIR}" \
+      -e CARGO_NET_OFFLINE=true \
+      -v "${ROOT}":/src \
+      -v "${HOME}/.cargo/git:/usr/local/cargo/git" \
+      -v "${HOME}/.cargo/registry:/usr/local/cargo/registry" \
+      -w /src \
       "${IMAGE}" \
       bash -c '
         set -euo pipefail
         apt-get update -qq && apt-get install -y -qq pkg-config libssl-dev >/dev/null
-        (cd pusa-core && cargo build --release)
-        cargo build --release -p server
+        # 复用宿主机 cargo 缓存，避免容器内再连 crates.io / GitHub。
+        (cd pusa-core && cargo build --offline ${PROFILE_FLAG})
+        cargo build --offline ${PROFILE_FLAG} -p server
         BUILD_OUT="/src/${OUT_REL}"
         mkdir -p "${BUILD_OUT}"
-        cp -f pusa-core/target/release/libpusa_core.so "${BUILD_OUT}/libpusa_core.so"
-        cp -f target/release/server "${BUILD_OUT}/server"
+        cp -f pusa-core/target/${PROFILE_DIR}/libpusa_core.so "${BUILD_OUT}/libpusa_core.so"
+        cp -f target/${PROFILE_DIR}/server "${BUILD_OUT}/server"
       '
   fi
 

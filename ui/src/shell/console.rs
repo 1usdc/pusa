@@ -18,16 +18,17 @@ use dioxus::html::point_interaction::ModifiersInteraction;
 use dioxus::prelude::*;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 use dioxus_free_icons::icons::bs_icons::{
-    BsGear, BsLayoutSidebar, BsLayoutSidebarInset, BsLayoutSidebarInsetReverse,
-    BsLayoutSidebarReverse,
+    BsGear, BsLayoutSidebar, BsLayoutSidebarInsetReverse, BsLayoutSidebarReverse,
 };
-use dioxus_free_icons::icons::bs_icons::{BsIntersect, BsStopFill};
+use dioxus_free_icons::icons::bs_icons::{BsIntersect, BsLayoutSidebarInset, BsStopFill};
 use dioxus_free_icons::icons::ld_icons::{
     LdArrowUp, LdBug, LdCheck, LdChevronDown, LdChevronRight, LdChevronUp, LdChevronsDown, LdCopy,
-    LdDownload, LdEye, LdFileSearch, LdFolder, LdGlobe, LdInfinity, LdListTodo, LdMessageCircle,
+    LdDownload, LdEllipsis, LdEye, LdFileSearch, LdFolder, LdGlobe, LdInfinity, LdListTodo, LdMessageCircle,
     LdMessageSquare, LdPaperclip, LdPencil, LdPlus, LdRefreshCw, LdSave, LdScrollText, LdSearch,
     LdShieldCheck, LdSparkles, LdTrash2, LdUndo2, LdWandSparkles, LdWifi, LdX,
 };
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+use dioxus_free_icons::icons::ld_icons::LdShare2;
 use dioxus_free_icons::Icon;
 use keyboard_types::{Key, Modifiers};
 
@@ -44,9 +45,10 @@ use crate::chat::{
     probe_v1_models_endpoint, run_chat_turn, toggle_skill_equip, uninstall_installed_skill,
     update_conversation_title, update_role, usage_breakdown, ChatMarkdownBody,
     ChatPendingAttachment, ChatThinkingHydrator, ChatThinkingPanel, ChatUserSeg,
-    ComposerBridgeEvent, StepPhase, ThinkingStatus, ToolStatus, TraceFileOpen, UiAgentThinking,
-    UiChatMessage, UiThinkingStep, UiThinkingTool, UiUsageRow, COMPOSER_ROOT_EDIT,
-    COMPOSER_ROOT_MAIN, INSTALL_BRIDGE_JS,
+    ComposerBridgeEvent, PluginComposerInsertEvent, StepPhase, ThinkingStatus, ToolStatus,
+    TraceFileOpen, UiAgentThinking, UiChatMessage, UiThinkingStep, UiThinkingTool, UiUsageRow,
+    COMPOSER_ROOT_EDIT, COMPOSER_ROOT_MAIN, INSTALL_BRIDGE_JS,
+    INSTALL_PLUGIN_COMPOSER_BRIDGE_JS,
 };
 use crate::custom_chat_models::CustomChatModelPref;
 use crate::persona;
@@ -104,7 +106,7 @@ use crate::shell::style::{
     SKILLS_SEARCH_ICON, SKILLS_SEARCH_INPUT, SKILLS_SKEL_DESC, SKILLS_SKEL_TITLE, SKILLS_STATE,
     SKILLS_STATIONS, SKILLS_STATION_BTN, SKILLS_TITLE, SKILLS_TOGGLE, SKILLS_TOGGLE_BTN,
     SKILL_CARD_ICON, SKILL_INSTALLED_BTN, SKILL_INSTALL_BTN, SKILL_MARKET_META, SKILL_SOURCE,
-    TERMINAL_PANEL_HOST,
+    TERMINAL_PANEL_HOST, WEB_CONSOLE_TOP_PADDED, WEB_CONSOLE_TOP_REVEAL,
 };
 
 // Web 专属标题栏/终端常量（native 版在 desktop/chrome.rs 与 desktop/terminal.rs）。
@@ -113,8 +115,10 @@ use crate::shell::style::{
     API_MODAL_CANCEL, API_MODAL_SUBMIT, AUTH_LABEL, TERMINAL_PANEL, TERMINAL_TOOLBAR,
     TERMINAL_TOOLBAR_ACTIONS, TERMINAL_TOOLBAR_BTN, TERMINAL_TOOLBAR_TITLE, TERMINAL_UNAVAILABLE,
     TERMINAL_UNAVAILABLE_HINT, WEB_TITLEBAR, WEB_TITLEBAR_ACTIONS, WEB_TITLEBAR_ACTIONS_END,
-    WEB_TITLEBAR_BTN, WEB_TITLEBAR_ICON, WEB_TITLEBAR_SPACER,
-    WEB_TITLEBAR_SWITCH_ICON_OUTSIDE, WEB_TITLEBAR_SWITCH_WRAP, WEB_TITLEBAR_TOP,
+    WEB_TITLEBAR_BTN, WEB_TITLEBAR_ICON, WEB_TITLEBAR_PATH_ICON_LEFT,
+    WEB_TITLEBAR_PATH_ICON_RIGHT, WEB_TITLEBAR_PATH_INPUT, WEB_TITLEBAR_PATH_WRAP,
+    WEB_TITLEBAR_REVEAL, WEB_TITLEBAR_SWITCH_ICON_OUTSIDE, WEB_TITLEBAR_SWITCH_WRAP,
+    WEB_TITLEBAR_TOP,
 };
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 use crate::web::llm_config;
@@ -736,8 +740,10 @@ enum CenterTabKind {
         new_text: String,
     },
     /// Pusa 浏览器：地址栏 + iframe 浏览任意网址（url 为空时显示地址栏空态）。
+    /// 插件预览时 plugin_id 有值，用于输入框桥校验与 MCP 优先调度。
     WebBrowser {
         url: String,
+        plugin_id: Option<String>,
     },
 }
 
@@ -757,6 +763,8 @@ struct CenterTabsCtxMenu {
     y: f64,
     /// 右键落在具体标签上时有值；点在标签栏空白处则为 `None`。
     tab_id: Option<String>,
+    /// 三点按钮唤出的快捷菜单：只显示四项常用操作。
+    quick_only: bool,
 }
 
 /// 操作缓存：上次打开的中间栏标签 + 选中项（Web `localStorage` / 桌面 `center_tabs.json`）。
@@ -784,7 +792,11 @@ enum CenterTabKindCache {
     SkillMarket { key: String },
     Plugin { key: String },
     File { path: String },
-    WebBrowser { url: String },
+    WebBrowser {
+        url: String,
+        #[serde(default)]
+        plugin_id: Option<String>,
+    },
 }
 
 impl CenterTabKindCache {
@@ -797,7 +809,10 @@ impl CenterTabKindCache {
             CenterTabKind::SkillMarket { key } => Some(Self::SkillMarket { key: key.clone() }),
             CenterTabKind::Plugin { key } => Some(Self::Plugin { key: key.clone() }),
             CenterTabKind::File { path } => Some(Self::File { path: path.clone() }),
-            CenterTabKind::WebBrowser { url } => Some(Self::WebBrowser { url: url.clone() }),
+            CenterTabKind::WebBrowser { url, plugin_id } => Some(Self::WebBrowser {
+                url: url.clone(),
+                plugin_id: plugin_id.clone(),
+            }),
             CenterTabKind::FileDiff { .. }
             | CenterTabKind::FileMdPreview { .. }
             | CenterTabKind::FileHtmlPreview { .. }
@@ -818,7 +833,9 @@ impl From<CenterTabKindCache> for CenterTabKind {
             CenterTabKindCache::SkillMarket { key } => Self::SkillMarket { key },
             CenterTabKindCache::Plugin { key } => Self::Plugin { key },
             CenterTabKindCache::File { path } => Self::File { path },
-            CenterTabKindCache::WebBrowser { url } => Self::WebBrowser { url },
+            CenterTabKindCache::WebBrowser { url, plugin_id } => {
+                Self::WebBrowser { url, plugin_id }
+            }
         }
     }
 }
@@ -1312,7 +1329,7 @@ impl CenterTab {
         Self::new(
             format!("{CENTER_TAB_WEB_BROWSER_PREFIX}{next}"),
             super::browser::browser_tab_title(""),
-            CenterTabKind::WebBrowser { url: String::new() },
+            CenterTabKind::WebBrowser { url: String::new(), plugin_id: None },
         )
     }
 }
@@ -1794,32 +1811,34 @@ fn apply_created_local_application(
         .and_then(|n| n.to_str())
         .unwrap_or(app_path.as_str())
         .to_string();
-    match super::files::fs_set_workspace_root(&app_path) {
-        Ok(root) => {
-            apply_opened_project_root(
-                root,
-                fs_root_path,
-                fs_expanded,
-                fs_children_cache,
-                fs_selected_path,
-                fs_create_mode,
-                fs_create_name,
-                fs_create_parent,
-                recent_project_dirs,
-                active_tab,
-                center_tabs,
-                active_center_id,
-                plugin_refresh_tick,
-            );
-            fs_section_open.set(true);
-            toast.success(format!("已创建并打开项目：{display}"));
+    spawn(async move {
+        match super::files::fs_set_workspace_root(&app_path).await {
+            Ok(root) => {
+                apply_opened_project_root(
+                    root,
+                    fs_root_path,
+                    fs_expanded,
+                    fs_children_cache,
+                    fs_selected_path,
+                    fs_create_mode,
+                    fs_create_name,
+                    fs_create_parent,
+                    recent_project_dirs,
+                    active_tab,
+                    center_tabs,
+                    active_center_id,
+                    plugin_refresh_tick,
+                );
+                fs_section_open.set(true);
+                toast.success(format!("已创建并打开项目：{display}"));
+            }
+            Err(e) => {
+                fs_section_open.set(true);
+                plugin_refresh_tick.with_mut(|n| *n = n.wrapping_add(1));
+                toast.error(format!("已创建应用，但打开项目失败：{e}"));
+            }
         }
-        Err(e) => {
-            fs_section_open.set(true);
-            plugin_refresh_tick.with_mut(|n| *n = n.wrapping_add(1));
-            toast.error(format!("已创建应用，但打开项目失败：{e}"));
-        }
-    }
+    });
 }
 
 fn fs_forget_open_file(
@@ -3717,6 +3736,7 @@ fn WebShellTitlebar(
     mut sidebar_shutting_down: Signal<bool>,
 ) -> Element {
     let ctx = use_context::<crate::web::ShellChromeCtx>();
+    let toast = super::toast::use_toast();
     let mut show_settings_modal = ctx.show_settings_modal;
     let mut show_admin = ctx.show_admin;
     let me = ctx.me;
@@ -3743,12 +3763,30 @@ fn WebShellTitlebar(
     } else {
         "显示右边聊天栏"
     };
-    let titlebar_top_class = WEB_TITLEBAR_TOP;
+    // 仅当左右两栏都隐藏时切换为隐藏模式；悬浮时展开，并通过 peer-hover 把主内容下顶。
+    let both_sidebars_hidden = !sidebar_switch_on && !chat_switch_on;
+    let titlebar_top_class = if both_sidebars_hidden {
+        WEB_TITLEBAR_REVEAL
+    } else {
+        WEB_TITLEBAR_TOP
+    };
     let open_browser = try_use_context::<super::browser::OpenBrowserTick>();
+    // 中间路径输入框：草稿只影响输入框本身，回车才应用并写回地址栏。
+    let deeplink_ctx = try_use_context::<crate::web::WebDeepLinkCtx>();
+    let mut path_draft = use_signal(|| "/console".to_string());
+    use_effect({
+        let ctx = deeplink_ctx.clone();
+        move || {
+            if let Some(ctx) = &ctx {
+                if (ctx.tick)() > 0 {
+                    path_draft.set((ctx.path_text)());
+                }
+            }
+        }
+    });
 
     rsx! {
         div { class: "{titlebar_top_class}",
-            "data-pinned": !(sidebar_switch_on && chat_switch_on),
             "data-dock": true,
             div { class: WEB_TITLEBAR,
                 div { class: WEB_TITLEBAR_ACTIONS,
@@ -3804,20 +3842,61 @@ fn WebShellTitlebar(
                             }
                         }
                     }
-                    if let Some(open_browser) = open_browser {
-                        div { class: WEB_TITLEBAR_SWITCH_WRAP,
+                }
+                if let Some(ctx) = deeplink_ctx {
+                    div { class: WEB_TITLEBAR_PATH_WRAP,
+                        if let Some(open_browser) = open_browser {
                             button {
                                 r#type: "button",
-                                class: WEB_TITLEBAR_SWITCH_ICON_OUTSIDE,
+                                class: WEB_TITLEBAR_PATH_ICON_LEFT,
                                 title: "打开 Pusa 浏览器",
                                 aria_label: "打开 Pusa 浏览器",
                                 onclick: move |_| open_browser.request(),
                                 Icon { icon: LdGlobe, width: 14, height: 14, fill: "currentColor", class: WEB_TITLEBAR_ICON }
                             }
                         }
+                        input {
+                            r#type: "text",
+                            class: WEB_TITLEBAR_PATH_INPUT,
+                            value: "{path_draft()}",
+                            placeholder: "/console/files",
+                            title: "页面路径，例如 /console/files、/settings/model；也支持 ?path=...",
+                            aria_label: "页面路径",
+                            spellcheck: false,
+                            oninput: move |e| path_draft.set(e.value()),
+                            onkeydown: move |e: KeyboardEvent| {
+                                if e.key() == Key::Enter {
+                                    e.prevent_default();
+                                    if let Some(link) = crate::web::deeplink::parse_input(&path_draft()) {
+                                        let text = crate::web::deeplink::to_path(&link);
+                                        ctx.apply.call(link);
+                                        path_draft.set(text);
+                                    }
+                                }
+                            },
+                        }
+                        button {
+                            r#type: "button",
+                            class: WEB_TITLEBAR_PATH_ICON_RIGHT,
+                            title: "复制分享链接",
+                            aria_label: "复制分享链接",
+                            onclick: move |_| {
+                                let share_url = web_sys::window()
+                                    .and_then(|w| w.location().href().ok())
+                                    .unwrap_or_default();
+                                if share_url.is_empty() {
+                                    toast.error("复制分享链接失败");
+                                } else {
+                                    copy_text_to_clipboard(share_url);
+                                    toast.success("已复制分享链接");
+                                }
+                            },
+                            Icon { icon: LdShare2, width: 14, height: 14, fill: "currentColor", class: WEB_TITLEBAR_ICON }
+                        }
                     }
+                } else {
+                    div {}
                 }
-                div { class: WEB_TITLEBAR_SPACER }
                 // 右侧：终端 → 右边聊天栏显隐 → 设置（会话历史靠拖宽手柄）
                 div { class: WEB_TITLEBAR_ACTIONS_END,
                     div { class: WEB_TITLEBAR_SWITCH_WRAP,
@@ -3865,21 +3944,6 @@ fn WebShellTitlebar(
                             onclick: move |_| show_admin.set(true),
                             Icon { icon: LdShieldCheck, width: 16, height: 16, fill: "currentColor", class: WEB_TITLEBAR_ICON }
                         }
-                    }
-                    button {
-                        r#type: "button",
-                        class: WEB_TITLEBAR_BTN,
-                        title: "退出登录",
-                        aria_label: "退出登录",
-                        onclick: move |_| {
-                            spawn(async move {
-                                crate::web::auth::logout().await;
-                                if let Some(w) = web_sys::window() {
-                                    let _ = w.location().reload();
-                                }
-                            });
-                        },
-                        Icon { icon: LdX, width: 16, height: 16, fill: "currentColor", class: WEB_TITLEBAR_ICON }
                     }
                     button {
                         r#type: "button",
@@ -4003,6 +4067,11 @@ pub fn Console(
     let recent_project_dirs = use_signal(super::files::fs_recent_project_dirs);
     // 中间栏标签栏右键菜单：视口坐标（position: fixed），None = 关闭。
     let mut center_tabs_ctx_menu = use_signal(|| None::<CenterTabsCtxMenu>);
+    // 浏览器地址栏显隐：访问后自动收起，由标签栏菜单「显示搜索栏」唤出。
+    let mut browser_bar_visible = use_signal(|| false);
+    // 切回插件服务标签时递增，强制 iframe 用新票据重载。
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    let plugin_ticket_tick = use_signal(|| 0u64);
     let mut fs_drafts = use_signal(HashMap::<String, String>::new);
     let mut fs_baselines = use_signal(HashMap::<String, String>::new);
     let mut fs_dirty = use_signal(HashSet::<String>::new);
@@ -4126,28 +4195,30 @@ pub fn Console(
         if path.is_empty() {
             return;
         }
-        match super::files::fs_set_workspace_root(&path) {
-            Ok(root) => {
-                apply_opened_project_root(
-                    root,
-                    fs_root_path,
-                    fs_expanded,
-                    fs_children_cache,
-                    fs_selected_path,
-                    fs_create_mode,
-                    fs_create_name,
-                    fs_create_parent,
-                    recent_project_dirs,
-                    active_tab,
-                    center_tabs,
-                    active_center_id,
-                    plugin_refresh_tick,
-                );
-                toast.success(format!("已打开项目：{path}"));
+        spawn(async move {
+            match super::files::fs_set_workspace_root(&path).await {
+                Ok(root) => {
+                    apply_opened_project_root(
+                        root,
+                        fs_root_path,
+                        fs_expanded,
+                        fs_children_cache,
+                        fs_selected_path,
+                        fs_create_mode,
+                        fs_create_name,
+                        fs_create_parent,
+                        recent_project_dirs,
+                        active_tab,
+                        center_tabs,
+                        active_center_id,
+                        plugin_refresh_tick,
+                    );
+                    toast.success(format!("已打开项目：{path}"));
+                }
+                Err(err) => toast.error(err),
             }
-            Err(err) => toast.error(err),
-        }
-        open_project_path.set(String::new());
+            open_project_path.set(String::new());
+        });
     });
     // 删除角色确认：`(id, display_name)`，替代原生 `confirm`
     let mut delete_role_confirm = use_signal(|| None::<(i64, String)>);
@@ -4192,6 +4263,51 @@ pub fn Console(
                 });
             });
             show_center.set(true);
+            browser_bar_visible.set(false);
+        }
+        super::browser::TabStripMenuAction::ShowSearchBar => {
+            // 不在浏览器标签时先开一个，再唤出地址栏。
+            let in_browser = center_active_kind(&center_tabs(), &active_center_id())
+                .is_some_and(|k| matches!(k, CenterTabKind::WebBrowser { .. }));
+            if !in_browser {
+                center_tabs.with_mut(|tabs| {
+                    active_center_id.with_mut(|active| {
+                        let tab = CenterTab::web_browser(tabs);
+                        center_open_or_focus(tabs, active, tab);
+                    });
+                });
+                show_center.set(true);
+            }
+            browser_bar_visible.set(true);
+        }
+        super::browser::TabStripMenuAction::EditFile => {
+            let path = center_active_kind(&center_tabs(), &active_center_id())
+                .and_then(|k| center_tab_display_path(&k).map(str::to_string));
+            if let Some(path) = path {
+                center_tabs.with_mut(|tabs| {
+                    active_center_id.with_mut(|active| {
+                        center_open_or_focus(tabs, active, CenterTab::file(path));
+                    });
+                });
+                show_center.set(true);
+            }
+        }
+        super::browser::TabStripMenuAction::PreviewFile => {
+            let path = center_active_kind(&center_tabs(), &active_center_id())
+                .and_then(|k| center_tab_display_path(&k).map(str::to_string));
+            if let Some(path) = path {
+                let tab = if path.to_ascii_lowercase().ends_with(".md") {
+                    CenterTab::file_md_preview(path)
+                } else {
+                    CenterTab::file_or_preview(path)
+                };
+                center_tabs.with_mut(|tabs| {
+                    active_center_id.with_mut(|active| {
+                        center_open_or_focus(tabs, active, tab);
+                    });
+                });
+                show_center.set(true);
+            }
         }
     };
     // 标题栏地球图标等：外壳递增 OpenBrowserTick → 这里开新标签。
@@ -4207,6 +4323,78 @@ pub fn Console(
         }
         last_open_browser_tick.set(n);
         run_tab_strip_action(super::browser::TabStripMenuAction::OpenBrowser);
+    });
+    // Web 顶栏路径输入框 / ?path= 深链：切左栏 tab、打开文件 / 浏览器标签、切技能视图。
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    let deeplink_ctx = try_use_context::<crate::web::WebDeepLinkCtx>();
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    let mut last_deeplink_tick = use_signal(|| 0u64);
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    use_effect(move || {
+        let Some(ctx) = deeplink_ctx.clone() else {
+            return;
+        };
+        let tick = (ctx.tick)();
+        if tick == 0 || tick == last_deeplink_tick() {
+            return;
+        }
+        last_deeplink_tick.set(tick);
+        let Some(link) = (ctx.request)() else {
+            return;
+        };
+        if link.p != "console" {
+            return;
+        }
+        if let Some(tab) = link.t.as_deref() {
+            let tab: &'static str = match tab {
+                "files" => "files",
+                "search" => "search",
+                "skills" => "skills",
+                "plugins" => "plugins",
+                "role" => "role",
+                _ => "files",
+            };
+            active_tab.set(tab);
+            if tab == "role" {
+                center_tabs.with_mut(|tabs| {
+                    active_center_id.with_mut(|active| {
+                        center_open_or_focus(tabs, active, CenterTab::role());
+                    });
+                });
+            }
+        }
+        if let Some(view) = link.s.as_deref() {
+            if view == "installed" || view == "market" {
+                let view: &'static str = if view == "market" { "market" } else { "installed" };
+                skill_view.set(view);
+            }
+        }
+        if let Some(path) = link.f.as_deref() {
+            fs_selected_path.set(Some(path.to_string()));
+            center_tabs.with_mut(|tabs| {
+                active_center_id.with_mut(|active| {
+                    center_open_or_focus(
+                        tabs,
+                        active,
+                        CenterTab::file_or_preview(path.to_string()),
+                    );
+                });
+            });
+            show_center.set(true);
+        }
+        if let Some(url) = link.u.as_deref() {
+            center_tabs.with_mut(|tabs| {
+                active_center_id.with_mut(|active| {
+                    let mut tab = CenterTab::web_browser(tabs);
+                    tab.title = super::browser::browser_tab_title(url);
+                    if let CenterTabKind::WebBrowser { url: slot, .. } = &mut tab.kind {
+                        *slot = url.to_string();
+                    }
+                    center_open_or_focus(tabs, active, tab);
+                });
+            });
+            show_center.set(true);
+        }
     });
     let mut chat_title_editing = use_signal(|| false);
     let mut chat_title_editing_id = use_signal(|| None::<String>);
@@ -4346,6 +4534,24 @@ pub fn Console(
                     }
                     _ => {}
                 }
+            }
+        });
+    });
+
+    // 插件预览页只能把纯文本填入主输入框，永不自动发送。
+    use_effect(move || {
+        spawn(async move {
+            let mut eval = dioxus::document::eval(INSTALL_PLUGIN_COMPOSER_BRIDGE_JS);
+            loop {
+                let Ok(ev) = eval.recv::<PluginComposerInsertEvent>().await else {
+                    break;
+                };
+                if ev.kind != "plugin_insert" || ev.plugin_id.is_empty() {
+                    continue;
+                }
+                ce_insert_text(COMPOSER_ROOT_MAIN, &ev.text);
+                chat_can_send.set(true);
+                ce_focus_end(COMPOSER_ROOT_MAIN);
             }
         });
     });
@@ -4990,6 +5196,26 @@ pub fn Console(
             let system = persona_prompt();
             // 终端面板有输出就把快照带上；模型没调用 read_terminal_error 时它不会进上下文。
             let terminal_scrollback = terminal_snapshot_for_turn(turn_agent_mode);
+            // 当前中间栏若是插件预览页，把插件 id 作为提示传给服务端做 MCP 优先调度。
+            let preview_plugin_id = active_center_id().and_then(|id| {
+                center_tabs().into_iter().find(|t| t.id == id).and_then(|t| match t.kind {
+                    CenterTabKind::WebBrowser { plugin_id, .. } => plugin_id,
+                    _ => None,
+                })
+            });
+            #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+            let mcp_context = if let Some(id) = preview_plugin_id.as_deref() {
+                let tools = crate::desktop::plugins::local_mcp_tools_for_plugin(id).await;
+                Some(protocol::ChatMcpContext {
+                    user: "local".to_string(),
+                    tools,
+                    preferred_plugin_id: preview_plugin_id.clone(),
+                })
+            } else {
+                None
+            };
+            #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+            let mcp_context = None;
             let req = ChatTurnRequest {
                 conversation_id: Some(conversation_id.clone()),
                 messages: dto,
@@ -5004,6 +5230,9 @@ pub fn Console(
                 client_turn_id: None,
                 // 工具禁用由服务端策略（PUSA_DISABLED_TOOLS）决定；客户端不主动加码。
                 disabled_tools: None,
+                // Web 由服务端按插件 manifest 发现；Desktop 由本地预览上下文填充。
+                mcp: mcp_context,
+                preview_plugin_id,
             };
 
             // 任务运行期间占住工作区：其他窗口此时点回撤会被挡住，免得边写边覆盖。
@@ -5332,6 +5561,8 @@ pub fn Console(
     // 收起动画期间即让对话区撑满，避免中间栏缩小时右侧仍固定宽度留下空白。
     let center_panel_open = show_center() && !center_shutting_down();
     let chat_expanded = show_chat() && !center_panel_open;
+    // 与 WebShellTitlebar 的 both_sidebars_hidden 保持一致：两栏都收起时顶栏进入隐藏模式。
+    let web_titlebar_auto_hide = (!show_sidebar() || sidebar_shutting_down()) && !show_chat();
     #[cfg(all(target_arch = "wasm32", feature = "web"))]
     let chat_titlebar_spaced = false;
     #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
@@ -5380,12 +5611,6 @@ pub fn Console(
         String::new()
     };
 
-    let root_class = if cfg!(all(target_arch = "wasm32", feature = "web")) {
-        format!("{CONSOLE_ROOT} pt-[34px]")
-    } else {
-        CONSOLE_ROOT.to_string()
-    };
-
     rsx! {
         WebShellTitlebar {
             show_sidebar,
@@ -5397,7 +5622,17 @@ pub fn Console(
             sidebar_shutting_down,
         }
         div {
-            class: root_class,
+            // Web 顶栏 fixed 悬浮：常驻时预留 34px；两栏都隐藏时只留 10px 热区，
+            // 悬浮顶栏再通过 peer-hover/tbr:pt-[34px] 把主内容往下顶。
+            class: if cfg!(all(target_arch = "wasm32", feature = "web")) {
+                if web_titlebar_auto_hide {
+                    format!("{CONSOLE_ROOT} {WEB_CONSOLE_TOP_REVEAL}")
+                } else {
+                    format!("{CONSOLE_ROOT} {WEB_CONSOLE_TOP_PADDED}")
+                }
+            } else {
+                CONSOLE_ROOT.to_string()
+            },
             "data-resizing": active_resize().is_some(),
             onkeydown: move |e: KeyboardEvent| {
                 if is_mod_char_shortcut(&e, "l") {
@@ -5429,28 +5664,30 @@ pub fn Console(
                 }
                 if is_mod_char_shortcut(&e, "o") {
                     e.prevent_default();
-                    match super::files::fs_open_project_directory_dialog() {
-                        Ok(Some(root)) => {
-                            apply_opened_project_root(
-                                root,
-                                fs_root_path,
-                                fs_expanded,
-                                fs_children_cache,
-                                fs_selected_path,
-                                fs_create_mode,
-                                fs_create_name,
-                                fs_create_parent,
+                    spawn(async move {
+                        match super::files::fs_open_project_directory_dialog().await {
+                            Ok(Some(root)) => {
+                                apply_opened_project_root(
+                                    root,
+                                    fs_root_path,
+                                    fs_expanded,
+                                    fs_children_cache,
+                                    fs_selected_path,
+                                    fs_create_mode,
+                                    fs_create_name,
+                                    fs_create_parent,
 
-                                recent_project_dirs,
-                                active_tab,
-                                center_tabs,
-                                active_center_id,
-                                plugin_refresh_tick,
-                            );
+                                    recent_project_dirs,
+                                    active_tab,
+                                    center_tabs,
+                                    active_center_id,
+                                    plugin_refresh_tick,
+                                );
+                            }
+                            Ok(None) => {}
+                            Err(err) => toast.error(err),
                         }
-                        Ok(None) => {}
-                        Err(err) => toast.error(err),
-                    }
+                    });
                 } else if is_mod_char_shortcut(&e, "j") {
                     e.prevent_default();
                     create_app_name.set(String::new());
@@ -6295,6 +6532,44 @@ pub fn Console(
                                         });
                                     }
                                 },
+                                on_open_project: {
+                                    move |_: ()| {
+                                        spawn(async move {
+                                            #[cfg(all(target_arch = "wasm32", feature = "web"))]
+                                            let result: Result<Option<String>, String> = match web_sys::window().and_then(|w| {
+                                                w.prompt_with_message_and_default(
+                                                    "输入服务端上的项目目录绝对路径，例如 /home/junda/my-project",
+                                                    "",
+                                                ).ok()
+                                            }).flatten() {
+                                                Some(path) if !path.is_empty() => Ok(Some(path)),
+                                                _ => Ok(None),
+                                            };
+                                            #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+                                            let result = super::files::fs_open_project_directory_dialog().await;
+
+                                            match result {
+                                                Ok(Some(root)) => {
+                                                    match super::files::fs_set_workspace_root(&root).await {
+                                                        Ok(root) => {
+                                                            apply_opened_project_root(
+                                                                root, fs_root_path, fs_expanded,
+                                                                fs_children_cache, fs_selected_path,
+                                                                fs_create_mode, fs_create_name,
+                                                                fs_create_parent, recent_project_dirs,
+                                                                active_tab, center_tabs,
+                                                                active_center_id, plugin_refresh_tick,
+                                                            );
+                                                        }
+                                                        Err(err) => toast.error(err),
+                                                    }
+                                                }
+                                                Ok(None) => {}
+                                                Err(err) => toast.error(err),
+                                            }
+                                        });
+                                    }
+                                },
                             }
                         } else {
                             if role_loading() {
@@ -6500,6 +6775,7 @@ pub fn Console(
                                         x: coords.x,
                                         y: coords.y,
                                         tab_id: None,
+                                        quick_only: false,
                                     }));
                                 },
                                 div { class: crate::shell::style::CENTER_TABS_SCROLL,
@@ -6532,6 +6808,7 @@ pub fn Console(
                                                             x: coords.x,
                                                             y: coords.y,
                                                             tab_id: Some(tab_id_ctx.clone()),
+                                                            quick_only: false,
                                                         }));
                                                     },
                                                     onmousedown: move |e| {
@@ -6580,6 +6857,17 @@ pub fn Console(
                                                     },
                                                     onclick: move |_| {
                                                         active_center_id.set(Some(tab_id.clone()));
+                                                        #[cfg(all(target_arch = "wasm32", feature = "web"))]
+                                                        {
+                                                            if let Some(plugin_id) = tab_id.strip_prefix("plugin-proxy:") {
+                                                                let plugin_id = plugin_id.to_string();
+                                                                let mut tick = plugin_ticket_tick;
+                                                                spawn(async move {
+                                                                    let _ = crate::web::auth::plugin_access(&plugin_id).await;
+                                                                    tick.set(tick() + 1);
+                                                                });
+                                                            }
+                                                        }
                                                         if let Some(key) = center_tab_skill_key(&kind_focus) {
                                                             selected_skill_key.set(Some(key));
                                                         }
@@ -6680,6 +6968,29 @@ pub fn Console(
                                             fill: "currentColor",
                                             class: crate::shell::style::CENTER_TABS_MD_PREVIEW,
                                         }
+                                    }
+                                }
+                                button {
+                                    r#type: "button",
+                                    class: crate::shell::style::CENTER_TABS_MD_PREVIEW,
+                                    title: "更多操作",
+                                    aria_label: "更多操作",
+                                    onclick: move |evt| {
+                                        evt.stop_propagation();
+                                        let coords = evt.data.client_coordinates();
+                                        center_tabs_ctx_menu.set(Some(CenterTabsCtxMenu {
+                                            x: coords.x,
+                                            y: coords.y,
+                                            tab_id: active_center_id(),
+                                            quick_only: true,
+                                        }));
+                                    },
+                                    Icon {
+                                        icon: LdEllipsis,
+                                        width: 15,
+                                        height: 15,
+                                        fill: "currentColor",
+                                        class: crate::shell::style::CENTER_TAB_CLOSE_ICON,
                                     }
                                 }
                             }
@@ -6914,38 +7225,13 @@ pub fn Console(
                                             });
                                         });
                                     },
-                                    on_run_in_terminal: move |(plugin_id, command): (String, String)| {
-                                        #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-                                        {
-                                            match crate::desktop::plugins::plugin_dir(&plugin_id) {
-                                                Ok(cwd) => {
-                                                    terminal_pending_run.set(Some(
-                                                        crate::desktop::terminal::TerminalRunRequest {
-                                                            session_name: "pusa".into(),
-                                                            cwd: Some(
-                                                                cwd.to_string_lossy().into_owned(),
-                                                            ),
-                                                            command,
-                                                        },
-                                                    ));
-                                                    show_terminal.set(true);
-                                                }
-                                                Err(e) => toast.error(e),
-                                            }
-                                        }
-                                        #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-                                        {
-                                            let _ = (plugin_id, command);
-                                            toast.error("智能 UI 命令仅桌面版可在终端执行。");
-                                        }
-                                    },
-                                    on_open_service: move |(tab_id, title, url): (String, String, String)| {
+                                    on_open_service: move |(tab_id, title, url, plugin_id): (String, String, String, Option<String>)| {
                                         center_tabs.with_mut(|tabs| {
                                             active_center_id.with_mut(|active| {
                                                 let tab = CenterTab::new(
                                                     tab_id,
                                                     title,
-                                                    CenterTabKind::WebBrowser { url },
+                                                    CenterTabKind::WebBrowser { url, plugin_id },
                                                 );
                                                 center_open_or_focus(tabs, active, tab);
                                             });
@@ -7029,20 +7315,33 @@ pub fn Console(
                                     }
                                 }
                             }
-                            Some(CenterTabKind::WebBrowser { url }) => {
+                            Some(CenterTabKind::WebBrowser { url, plugin_id }) => {
                                 // 多个浏览器标签共用同一渲染位：按标签 id 加 key，
                                 // 切换标签时重建面板（地址栏草稿、iframe 不串到别的标签）。
                                 let tab_id = active_center_id().unwrap_or_default();
                                 let tab_id_nav = tab_id.clone();
+                                #[cfg(all(target_arch = "wasm32", feature = "web"))]
+                                let pane_key = format!("{tab_id}-{}", plugin_ticket_tick());
+                                #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+                                let pane_key = tab_id.clone();
                                 rsx! {
                                     super::browser::WebBrowserPane {
-                                        key: "{tab_id}",
+                                        key: "{pane_key}",
                                         url,
+                                        plugin_id,
+                                        show_bar: browser_bar_visible,
                                         on_navigate: move |next: String| {
                                             center_tabs.with_mut(|tabs| {
                                                 if let Some(tab) = tabs.iter_mut().find(|t| t.id == tab_id_nav) {
                                                     tab.title = super::browser::browser_tab_title(&next);
-                                                    tab.kind = CenterTabKind::WebBrowser { url: next.clone() };
+                                                    let plugin_id = match &tab.kind {
+                                                        CenterTabKind::WebBrowser { plugin_id, .. } => plugin_id.clone(),
+                                                        _ => None,
+                                                    };
+                                                    tab.kind = CenterTabKind::WebBrowser {
+                                                        url: next.clone(),
+                                                        plugin_id,
+                                                    };
                                                 }
                                             });
                                         },
@@ -7296,28 +7595,30 @@ pub fn Console(
                                                 }
                                                 if is_mod_char_shortcut(&e, "o") {
                                                     e.prevent_default();
-                                                    match super::files::fs_open_project_directory_dialog() {
-                                                        Ok(Some(root)) => {
-                                                            apply_opened_project_root(
-                                                                root,
-                                                                fs_root_path,
-                                                                fs_expanded,
-                                                                fs_children_cache,
-                                                                fs_selected_path,
-                                                                fs_create_mode,
-                                                                fs_create_name,
-                                                                fs_create_parent,
+                                                    spawn(async move {
+                                                        match super::files::fs_open_project_directory_dialog().await {
+                                                            Ok(Some(root)) => {
+                                                                apply_opened_project_root(
+                                                                    root,
+                                                                    fs_root_path,
+                                                                    fs_expanded,
+                                                                    fs_children_cache,
+                                                                    fs_selected_path,
+                                                                    fs_create_mode,
+                                                                    fs_create_name,
+                                                                    fs_create_parent,
 
-                                                                recent_project_dirs,
-                                                                active_tab,
-                                                                center_tabs,
-                                                                active_center_id,
-                                                                plugin_refresh_tick,
-                                                            );
+                                                                    recent_project_dirs,
+                                                                    active_tab,
+                                                                    center_tabs,
+                                                                    active_center_id,
+                                                                    plugin_refresh_tick,
+                                                                );
+                                                            }
+                                                            Ok(None) => {}
+                                                            Err(err) => toast.error(err),
                                                         }
-                                                        Ok(None) => {}
-                                                        Err(err) => toast.error(err),
-                                                    }
+                                                    });
                                                 } else if is_mod_char_shortcut(&e, "j") {
                                                     e.prevent_default();
                                                     create_app_name.set(String::new());
@@ -7335,28 +7636,49 @@ pub fn Console(
                                                 class: crate::shell::style::CENTER_EMPTY_OPEN_BTN,
                                                 title: "打开项目（⌘O）",
                                                 onclick: move |_| {
-                                                    match super::files::fs_open_project_directory_dialog() {
-                                                        Ok(Some(root)) => {
-                                                            apply_opened_project_root(
-                                                                root,
-                                                                fs_root_path,
-                                                                fs_expanded,
-                                                                fs_children_cache,
-                                                                fs_selected_path,
-                                                                fs_create_mode,
-                                                                fs_create_name,
-                                                                fs_create_parent,
+                                                    spawn(async move {
+                                                        #[cfg(all(target_arch = "wasm32", feature = "web"))]
+                                                        let result: Result<Option<String>, String> = {
+                                                            let path_opt = web_sys::window()
+                                                                .and_then(|w| {
+                                                                    w.prompt_with_message_and_default(
+                                                                        "输入服务端上的项目目录绝对路径，例如 /home/junda/my-project",
+                                                                        "",
+                                                                    ).ok()
+                                                                })
+                                                                .flatten()
+                                                                .filter(|p| !p.is_empty());
+                                                            match path_opt {
+                                                                Some(path) => super::files::fs_set_workspace_root(&path).await.map(|s| Some(s)),
+                                                                None => Ok(None),
+                                                            }
+                                                        };
+                                                        #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+                                                        let result = super::files::fs_open_project_directory_dialog().await;
 
-                                                                recent_project_dirs,
-                                                                active_tab,
-                                                                center_tabs,
-                                                                active_center_id,
-                                                                plugin_refresh_tick,
-                                                            );
+                                                        match result {
+                                                            Ok(Some(root)) => {
+                                                                apply_opened_project_root(
+                                                                    root,
+                                                                    fs_root_path,
+                                                                    fs_expanded,
+                                                                    fs_children_cache,
+                                                                    fs_selected_path,
+                                                                    fs_create_mode,
+                                                                    fs_create_name,
+                                                                    fs_create_parent,
+
+                                                                    recent_project_dirs,
+                                                                    active_tab,
+                                                                    center_tabs,
+                                                                    active_center_id,
+                                                                    plugin_refresh_tick,
+                                                                );
+                                                            }
+                                                            Ok(None) => {}
+                                                            Err(e) => toast.error(e),
                                                         }
-                                                        Ok(None) => {}
-                                                        Err(e) => toast.error(e),
-                                                    }
+                                                    });
                                                 },
                                                 span { class: crate::shell::style::CENTER_EMPTY_OPEN_BTN_LABEL, "打开项目" }
                                                 span { class: crate::shell::style::CENTER_EMPTY_OPEN_BTN_KEYS, aria_hidden: "true",
@@ -9763,6 +10085,7 @@ pub fn Console(
                         .any(|t| !center_tab_is_dirty(t, &fs_dirty()));
                     let reveal_label = super::files::fs_reveal_label();
                     let root_now = fs_root_path();
+                    let quick_only = ctx.quick_only;
                     rsx! {
                         div {
                             class: CTX_BACKDROP,
@@ -9778,6 +10101,7 @@ pub fn Console(
                             style: "{menu_style}",
                             onclick: move |evt| evt.stop_propagation(),
 
+                            if !quick_only {
                             if let Some(tid) = target_id.clone() {
                                 button {
                                     r#type: "button",
@@ -10047,7 +10371,9 @@ pub fn Console(
 
                                 div { class: FS_CTX_SEP, role: "separator" }
                             }
+                            }
 
+                            div { class: FS_CTX_SEP, role: "separator" }
                             button {
                                 r#type: "button",
                                 class: CTX_ITEM,
@@ -10056,14 +10382,43 @@ pub fn Console(
                                     center_tabs_ctx_menu.set(None);
                                     run_tab_strip_action(super::browser::TabStripMenuAction::OpenBrowser);
                                 },
-                                Icon {
-                                    icon: LdGlobe,
-                                    width: 14,
-                                    height: 14,
-                                    fill: "currentColor",
-                                    class: CHAT_HEADER_ICON,
-                                }
+                                Icon { icon: LdGlobe, width: 14, height: 14, fill: "currentColor", class: CHAT_HEADER_ICON }
                                 "打开 Pusa 浏览器"
+                            }
+                            button {
+                                r#type: "button",
+                                class: CTX_ITEM,
+                                role: "menuitem",
+                                onclick: move |_| {
+                                    center_tabs_ctx_menu.set(None);
+                                    run_tab_strip_action(super::browser::TabStripMenuAction::ShowSearchBar);
+                                },
+                                Icon { icon: LdSearch, width: 14, height: 14, fill: "currentColor", class: CHAT_HEADER_ICON }
+                                "显示搜索栏"
+                            }
+                            button {
+                                r#type: "button",
+                                class: CTX_ITEM,
+                                role: "menuitem",
+                                disabled: target_path.is_none(),
+                                onclick: move |_| {
+                                    center_tabs_ctx_menu.set(None);
+                                    run_tab_strip_action(super::browser::TabStripMenuAction::EditFile);
+                                },
+                                Icon { icon: LdPencil, width: 14, height: 14, fill: "currentColor", class: CHAT_HEADER_ICON }
+                                "编辑文件"
+                            }
+                            button {
+                                r#type: "button",
+                                class: CTX_ITEM,
+                                role: "menuitem",
+                                disabled: target_path.is_none(),
+                                onclick: move |_| {
+                                    center_tabs_ctx_menu.set(None);
+                                    run_tab_strip_action(super::browser::TabStripMenuAction::PreviewFile);
+                                },
+                                Icon { icon: LdEye, width: 14, height: 14, fill: "currentColor", class: CHAT_HEADER_ICON }
+                                "预览文件"
                             }
                         }
                     }

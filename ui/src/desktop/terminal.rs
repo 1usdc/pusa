@@ -32,10 +32,10 @@ const XTERM_FIT_JS: Asset = asset!("/assets/terminal/addon-fit.js");
 const XTERM_WEBGL_JS: Asset = asset!("/assets/terminal/addon-webgl.js");
 const XTERM_UNICODE11_JS: Asset = asset!("/assets/terminal/addon-unicode11.js");
 
-/// 智能 UI / 外部请求：在指定命名会话中执行命令。
+/// 外部请求：在指定命名会话中执行命令。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TerminalRunRequest {
-    /// 会话显示名；智能 UI 固定为 `"pusa"`。
+    /// 会话显示名。
     pub session_name: String,
     /// 先 `cd` 到此目录（若有）。
     pub cwd: Option<String>,

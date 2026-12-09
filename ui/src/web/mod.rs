@@ -10,7 +10,22 @@ pub struct ShellChromeCtx {
     pub me: dioxus::prelude::Signal<Option<protocol::MeResponse>>,
 }
 
+/// 顶栏路径输入框与外壳 / 控制台之间的深链通道。
+#[cfg(feature = "web")]
+#[derive(Clone)]
+pub struct WebDeepLinkCtx {
+    /// 一次性请求（配合 `tick` 判定新请求）。
+    pub request: dioxus::prelude::Signal<Option<deeplink::DeepLink>>,
+    pub tick: dioxus::prelude::Signal<u64>,
+    /// 输入框展示的可读路径。
+    pub path_text: dioxus::prelude::Signal<String>,
+    /// 应用一个深链：写状态 + 写地址栏 + 通知控制台。
+    pub apply: dioxus::prelude::EventHandler<deeplink::DeepLink>,
+}
+
 pub mod auth;
+#[cfg(feature = "web")]
+pub mod deeplink;
 
 #[cfg(feature = "web")]
 pub mod admin;

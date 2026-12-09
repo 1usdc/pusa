@@ -3,11 +3,16 @@
 //! 受站点 `X-Frame-Options` / CSP `frame-ancestors` 限制的页面可能无法嵌入。
 
 use dioxus::prelude::*;
+use dioxus_free_icons::icons::bs_icons::BsSendFill;
+use dioxus_free_icons::Icon;
 
 /// 中间栏标签栏右键菜单的动作（空页菜单与标签栏菜单共用）。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TabStripMenuAction {
     OpenBrowser,
+    ShowSearchBar,
+    EditFile,
+    PreviewFile,
 }
 
 /// 外壳标题栏等请求打开 Pusa 浏览器：递增计数即触发一次。
@@ -57,39 +62,56 @@ fn normalize_browser_url(raw: &str) -> Option<String> {
 /// 用户在地址栏回车 / 点「访问」后通过 `on_navigate` 通知上层更新标签状态
 /// （从而随 `center_tabs` 一起持久化到操作缓存）。
 #[component]
-pub fn WebBrowserPane(url: String, on_navigate: EventHandler<String>) -> Element {
+pub fn WebBrowserPane(
+    url: String,
+    plugin_id: Option<String>,
+    mut show_bar: Signal<bool>,
+    on_navigate: EventHandler<String>,
+) -> Element {
     let mut input_value = use_signal(|| url.clone());
 
     let mut navigate = move || {
         if let Some(next) = normalize_browser_url(&input_value()) {
             input_value.set(next.clone());
             on_navigate.call(next);
+            // 访问完成后收起地址栏，由标签栏菜单再唤出。
+            show_bar.set(false);
         }
     };
 
     let url_is_empty = url.is_empty();
+    // 未访问时常驻；访问过后完全隐藏，只有菜单显式唤出才显示。
+    let bar_class = if url_is_empty || show_bar() {
+        crate::shell::style::WEB_BROWSER_BAR
+    } else {
+        crate::shell::style::WEB_BROWSER_BAR_HIDDEN
+    };
     rsx! {
         section { class: crate::shell::style::WEB_BROWSER_PANE, "data-web-browser-pane": true,
-            div { class: crate::shell::style::WEB_BROWSER_BAR,
-                input {
-                    r#type: "text",
-                    class: crate::shell::style::WEB_BROWSER_INPUT,
-                    placeholder: "输入网址后回车，例如 example.com",
-                    autofocus: url_is_empty,
-                    value: "{input_value()}",
-                    oninput: move |e| input_value.set(e.value()),
-                    onkeydown: move |e| {
-                        if e.key() == Key::Enter {
-                            e.prevent_default();
-                            navigate();
-                        }
-                    },
-                }
-                button {
-                    r#type: "button",
-                    class: crate::shell::style::WEB_BROWSER_GO,
-                    onclick: move |_| navigate(),
-                    "访问"
+            div { class: bar_class,
+                div { class: crate::shell::style::WEB_BROWSER_INPUT_WRAP,
+                    input {
+                        r#type: "text",
+                        class: crate::shell::style::WEB_BROWSER_INPUT,
+                        placeholder: "输入网址后回车，例如 example.com",
+                        autofocus: url_is_empty,
+                        value: "{input_value()}",
+                        oninput: move |e| input_value.set(e.value()),
+                        onkeydown: move |e| {
+                            if e.key() == Key::Enter {
+                                e.prevent_default();
+                                navigate();
+                            }
+                        },
+                    }
+                    button {
+                        r#type: "button",
+                        class: crate::shell::style::WEB_BROWSER_GO,
+                        title: "访问",
+                        aria_label: "访问",
+                        onclick: move |_| navigate(),
+                        Icon { icon: BsSendFill, width: 14, height: 14, fill: "currentColor" }
+                    }
                 }
             }
             if url.is_empty() {
@@ -97,12 +119,19 @@ pub fn WebBrowserPane(url: String, on_navigate: EventHandler<String>) -> Element
                     p { "在上方地址栏输入网址，回车后即可在 Pusa 内浏览网页。" }
                 }
             } else {
-                iframe {
-                    class: crate::shell::style::WEB_BROWSER_FRAME,
-                    src: "{url}",
-                    title: "Pusa 浏览器",
-                }
+                {browser_frame(url.clone(), plugin_id.clone())}
             }
+        }
+    }
+}
+
+fn browser_frame(url: String, plugin_id: Option<String>) -> Element {
+    rsx! {
+        iframe {
+            class: crate::shell::style::WEB_BROWSER_FRAME,
+            src: "{url}",
+            title: "Pusa 浏览器",
+            "data-pusa-plugin-id": plugin_id.unwrap_or_default(),
         }
     }
 }

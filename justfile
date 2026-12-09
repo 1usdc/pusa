@@ -3,10 +3,11 @@
 # just desktop          # 本机桌面热重载（dx serve）
 # just desktop-mac      # 打包 macOS 桌面应用（BUILD=1 重编，BUMP=0 不改版号，NOTARIZE=0 跳过公证）
 # just desktop-windows  # 打包 Windows 桌面应用（SIGN=1 Azure 签名，VELOPACK=0 回退 NSIS）
+# just release-mac      # 发 macOS 桌面应用（BUMP=0 不改版号）
 # just server           # 本地跑服务端 + Caddy（API http://127.0.0.1:8500）
 # just web              # 本地跑 WASM 前端（dx serve），默认连 server
-# just build-server     # 构建服务端产物（Linux 核心 + server binary + 前端 dist → dist/server/）
-# just docker-publish   # 构建 + 推送镜像到 Docker Hub（amd64+arm64 多架构）
+# just build-server     # 构建服务端产物（默认强制重编译；NO_FORCE=1 可复用 Cargo 缓存）
+# just docker-publish   # 一键构建 + 推送镜像到 Docker Hub（amd64+arm64 多架构）
 # just deploy-ssh       # 一键部署到服务器（本地构建 → 传镜像 tar → ssh 起容器；零基础也能跑）
 # just pull             # 同时拉 pusa + pusa-core/ 私有仓
 # just push             # 同时推 pusa + pusa-core/（有改动先 commit；COMMIT_MSG 覆盖说明）
@@ -67,9 +68,11 @@ pusa-core-linux target="x86_64-unknown-linux-gnu":
     bash scripts/pusa-core-pack-linux.sh {{target}}
 
 # 服务器发版：先打 Linux 核心，再构建 web 前端 + server，产物在 dist/server/
+# just build-server        默认 full：清缓存全量重编
+# just build-server fast   保留 Cargo 缓存 + sccache + [profile.release-fast]
 [unix]
-build-server:
-    bash scripts/build-server.sh
+build-server mode="full":
+    bash scripts/build-server.sh {{mode}}
 
 # 本地构建服务器镜像（不推送，用于验证 Dockerfile）
 [unix]
@@ -88,11 +91,12 @@ docker-publish:
 # 产物比源码新时自动跳过构建；要强制重编用 REBUILD=1，内存紧张加 CARGO_BUILD_JOBS=2
 # HOST=root@1.2.3.4 just deploy-ssh            # 也可临时用环境变量覆盖
 # HOST=root@1.2.3.4 just deploy-ssh status     # status / logs / up
+# just deploy-ssh fast                        # deploy + fast 构建（保留缓存 + sccache）
 # SKIP_BUILD=1 just deploy-ssh                 # 强制复用 dist/server，只重打镜像传过去
 # 本地构建 → 传镜像 tar → ssh 控制启动（不经过 Docker Hub）
 [unix]
-deploy-ssh action="deploy":
-    bash scripts/deploy-ssh.sh {{action}}
+deploy-ssh action="deploy" mode="full":
+    bash scripts/deploy-ssh.sh {{ if action == "fast" { "deploy" } else { action } }} {{ if action == "fast" { "fast" } else { mode } }}
 
 # 预构建 Rust 构建镜像（带 pkg-config/libssl-dev），避免每次 build-server 都 apt-get
 # 之后：PUSA_BUILD_IMAGE=pusa-rust-builder:1.96 just build-server
