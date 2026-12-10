@@ -210,7 +210,7 @@ pub fn chat_model_set(model_id: &str) {
     }
 }
 
-/// 读取聊天栏上次选中的 Agent 模式（`agent` / `ask` / `plan` / `multitask`）。
+/// 读取聊天栏上次选中的 Agent 模式（`agent` / `ask` / `plan` / `multitask` / `endless`）。
 pub fn chat_agent_mode_get() -> Option<String> {
     let raw = fs::read_to_string(chat_agent_mode_path()).ok()?;
     let trimmed = raw.trim();
@@ -1074,7 +1074,6 @@ fn packaged_bundled_extensions() -> Vec<PathBuf> {
     }
     out
 }
-
 
 /// 在工作区 `extensions/{name}/` 下脚手架内部插件（目录 + README + manifest stub）。
 pub fn scaffold_extension_plugin(display_name: &str) -> Result<PathBuf, String> {

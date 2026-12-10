@@ -42,7 +42,7 @@ pub fn chat_model_set(model_id: &str) {
     }
 }
 
-/// 读取上次保存的聊天栏 Agent 模式（`agent` / `ask` / `plan` / `multitask`）。
+/// 读取上次保存的聊天栏 Agent 模式（`agent` / `ask` / `plan` / `multitask` / `endless`）。
 pub fn chat_agent_mode_get() -> Option<String> {
     let raw = storage()?.get_item(CHAT_AGENT_MODE_KEY).ok().flatten()?;
     let trimmed = raw.trim();

@@ -168,6 +168,6 @@ fn url_encode(s: &str) -> String {
     js_sys::encode_uri_component(s)
         .as_string()
         .unwrap_or_else(|| s.replace(' ', "%20"))
+
+
 }
-
-

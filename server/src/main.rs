@@ -14,7 +14,6 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, post, put};
 use axum::{Json, Router};
-use serde_json::Value;
 use protocol::{
     AboutInfoDto, ActiveAgentRunDto, AgentRunDetailDto, AvailableToolsResponse,
     ChangePasswordRequest, ChangePasswordResponse, ChatTurnRequest, ConversationEventDto,
@@ -31,6 +30,7 @@ use protocol::{
     UserDto, UserListResponse, UserRole, UserToolsUpdateRequest, ALL_TOOLS, DEFAULT_USER_TOOLS,
 };
 use serde::Deserialize;
+use serde_json::Value;
 use shared::{RuntimeContext, ERR_MODEL_REQUIRED};
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
@@ -670,8 +670,13 @@ async fn plugin_ui_access(
     Path(id): Path<String>,
     req: Request,
 ) -> Result<Response, Response> {
-    let (user, role) = resolve_user(&state.hub, &req)
-        .map_err(|e| (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": e}))).into_response())?;
+    let (user, role) = resolve_user(&state.hub, &req).map_err(|e| {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error": e})),
+        )
+            .into_response()
+    })?;
 
     let root = plugins::extensions_root(&state.hub.root);
     let access = plugins::plugin_access(&root, &id).ok_or_else(|| {
@@ -796,14 +801,35 @@ async fn plugin_ui_proxy(
         (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": "missing plugin ticket"}))).into_response()
     })?;
     let info = state.tickets.resolve(&ticket, &id).ok_or_else(|| {
-        (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": "invalid plugin ticket"}))).into_response()
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error": "invalid plugin ticket"})),
+        )
+            .into_response()
     })?;
-    let session = state.hub.sessions.resolve(&info.session_token).ok_or_else(|| {
-        (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": "session expired"}))).into_response()
-    })?;
-    let user = state.hub.users.find(&session.username).filter(|u| u.enabled).ok_or_else(|| {
-        (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": "invalid user"}))).into_response()
-    })?;
+    let session = state
+        .hub
+        .sessions
+        .resolve(&info.session_token)
+        .ok_or_else(|| {
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({"error": "session expired"})),
+            )
+                .into_response()
+        })?;
+    let user = state
+        .hub
+        .users
+        .find(&session.username)
+        .filter(|u| u.enabled)
+        .ok_or_else(|| {
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({"error": "invalid user"})),
+            )
+                .into_response()
+        })?;
 
     let root = plugins::extensions_root(&state.hub.root);
     let access = plugins::plugin_access(&root, &id).ok_or_else(|| {
@@ -985,11 +1011,9 @@ async fn plugin_daemon_stop(
     }
     match state.daemons.stop(&id) {
         Ok(status) => Ok(Json(status)),
-        Err(e) => Err((
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({"error": e})),
-        )
-            .into_response()),
+        Err(e) => {
+            Err((StatusCode::NOT_FOUND, Json(serde_json::json!({"error": e}))).into_response())
+        }
     }
 }
 
@@ -1050,11 +1074,9 @@ async fn plugin_daemon_logs(
     }
     match state.daemons.logs(&id, q.lines.max(10).min(2000)) {
         Ok(logs) => Ok(Json(serde_json::json!({"logs": logs}))),
-        Err(e) => Err((
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({"error": e})),
-        )
-            .into_response()),
+        Err(e) => {
+            Err((StatusCode::NOT_FOUND, Json(serde_json::json!({"error": e}))).into_response())
+        }
     }
 }
 
@@ -2363,9 +2385,10 @@ async fn fs_rename(
 ) -> Result<Json<Value>, Response> {
     fs_require_tool(&state.hub, &user, "Write")?;
     let path = fs_resolve_path(&state.hub, &body.path).map_err(fs_err)?;
-    let parent = path.parent().ok_or_else(|| {
-        fs_err(anyhow::anyhow!("rename_invalid_path"))
-    }).map_err(|resp| resp)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| fs_err(anyhow::anyhow!("rename_invalid_path")))
+        .map_err(|resp| resp)?;
     let new_path = parent.join(&body.new_name);
     std::fs::rename(&path, &new_path).map_err(fs_err)?;
     Ok(Json(serde_json::json!({

@@ -4,6 +4,7 @@
 # just desktop-mac      # 打包 macOS 桌面应用（BUILD=1 重编，BUMP=0 不改版号，NOTARIZE=0 跳过公证）
 # just desktop-windows  # 打包 Windows 桌面应用（SIGN=1 Azure 签名，VELOPACK=0 回退 NSIS）
 # just release-mac      # 发 macOS 桌面应用（BUMP=0 不改版号）
+# just release-windows  # 发 Windows 桌面应用（BUMP=0 不改版号）
 # just server           # 本地跑服务端 + Caddy（API http://127.0.0.1:8500）
 # just web              # 本地跑 WASM 前端（dx serve），默认连 server
 # just build-server     # 构建服务端产物（默认强制重编译；NO_FORCE=1 可复用 Cargo 缓存）

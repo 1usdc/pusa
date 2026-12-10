@@ -607,7 +607,13 @@ impl PluginDaemonManager {
             return Err(format!("「{}」manifest.json 缺少 entry 字段", manifest.name));
         }
 
-        let id = nonempty(manifest.id.clone()).unwrap_or_else(|| plugin_dir.file_name().unwrap().to_string_lossy().into_owned());
+        let id = nonempty(manifest.id.clone()).unwrap_or_else(|| {
+            plugin_dir
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        });
         let port = manifest.daemon_port;
         let mut entries = self.entries.lock().unwrap();
         if let Some(entry) = entries.get_mut(&id) {

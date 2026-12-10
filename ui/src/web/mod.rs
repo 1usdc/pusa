@@ -32,9 +32,9 @@ pub mod admin;
 #[cfg(feature = "web")]
 pub mod fs_api;
 #[cfg(feature = "web")]
-pub mod login;
-#[cfg(feature = "web")]
 pub mod llm_config;
+#[cfg(feature = "web")]
+pub mod login;
 #[cfg(feature = "web")]
 pub mod origin;
 #[cfg(feature = "web")]

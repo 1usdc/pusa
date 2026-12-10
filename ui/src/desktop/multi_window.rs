@@ -82,7 +82,9 @@ fn config_for(title: &str) -> Config {
         // 丢给系统浏览器并取消加载，所以插件页一律走这个自定义协议由 Rust 反代。
         .with_custom_protocol(
             crate::desktop::plugin_service::PROTOCOL_NAME,
-            |_id, request| crate::desktop::plugin_service::serve_request(&request.uri().to_string()),
+            |_id, request| {
+                crate::desktop::plugin_service::serve_request(&request.uri().to_string())
+            },
         )
 }
 

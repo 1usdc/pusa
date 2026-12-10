@@ -15,11 +15,12 @@ pub struct ChatMessageDto {
 /// 普通聊天 Agent 工具循环缺省最大步数。
 pub const DEFAULT_CHAT_MAX_AGENT_STEPS: u32 = 200;
 
-/// 聊天栏 Agent 工作模式（与 UI 工具条 Agent / Ask / Plan / Debug / Multitask 对齐）。
+/// 聊天栏 Agent 工作模式（与 UI 工具条 Agent / Ask / Plan / Debug / Multitask / Endless 对齐）。
 ///
 /// - [`ChatTurnMode::Agent`]：单通道工具循环（默认）。
 /// - [`ChatTurnMode::Ask`]：问答，不跑工具循环（`disable_tools`）。
 /// - [`ChatTurnMode::Multitask`]：父 Agent 可 `spawn_subagent` 并行拆任务；后续发送不排队。
+/// - [`ChatTurnMode::Endless`]：持续工具循环，不因阶段性回答或步数上限自行结束；用户停止才收尾。
 /// - 其余变体先占位，执行层暂与 Agent 相同。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -30,6 +31,7 @@ pub enum ChatTurnMode {
     Debug,
     Multitask,
     Ask,
+    Endless,
 }
 
 impl ChatTurnMode {
@@ -39,6 +41,10 @@ impl ChatTurnMode {
 
     pub const fn is_ask(self) -> bool {
         matches!(self, Self::Ask)
+    }
+
+    pub const fn is_endless(self) -> bool {
+        matches!(self, Self::Endless)
     }
 
     /// Ask 模式不使用工具；其余模式走 Agent 工具循环。
@@ -53,6 +59,7 @@ impl ChatTurnMode {
             Self::Debug => "debug",
             Self::Multitask => "multitask",
             Self::Ask => "ask",
+            Self::Endless => "endless",
         }
     }
 
@@ -63,6 +70,7 @@ impl ChatTurnMode {
             "debug" => Some(Self::Debug),
             "multitask" => Some(Self::Multitask),
             "ask" => Some(Self::Ask),
+            "endless" => Some(Self::Endless),
             _ => None,
         }
     }
@@ -105,7 +113,7 @@ pub struct ChatTurnRequest {
     pub system: Option<String>,
     /// LLM 模型 ID（必填，由前端选择后传入）。
     pub model: String,
-    /// Agent 工具循环最大步数；缺省为 [`DEFAULT_CHAT_MAX_AGENT_STEPS`]（普通聊天）。自动化策略等可传更大值。
+    /// Agent 工具循环最大步数；缺省为 [`DEFAULT_CHAT_MAX_AGENT_STEPS`]（普通聊天）。自动化策略等可传更大值；Endless 模式忽略该值。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_agent_steps: Option<u32>,
     /// 工作模式；缺省 [`ChatTurnMode::Agent`]。旧客户端不传此字段。
@@ -1466,5 +1474,36 @@ mod tests {
         assert!(decoded.mode.is_ask());
         assert!(decoded.disable_tools);
         assert!(!decoded.mode.allows_tools());
+    }
+
+    #[test]
+    fn chat_turn_endless_mode_roundtrips() {
+        assert_eq!(ChatTurnMode::Endless.as_str(), "endless");
+        assert_eq!(
+            ChatTurnMode::parse_persist("endless"),
+            Some(ChatTurnMode::Endless)
+        );
+        assert!(ChatTurnMode::Endless.is_endless());
+        assert!(ChatTurnMode::Endless.allows_tools());
+
+        let req = ChatTurnRequest {
+            conversation_id: Some("c1".into()),
+            messages: vec![],
+            system: None,
+            model: "gpt".into(),
+            max_agent_steps: None,
+            mode: ChatTurnMode::Endless,
+            disable_tools: false,
+            terminal_scrollback: None,
+            disabled_tools: None,
+            mcp: None,
+            preview_plugin_id: None,
+            client_turn_id: None,
+        };
+        let json = serde_json::to_string(&req).unwrap();
+        assert!(json.contains("\"mode\":\"endless\""));
+        let decoded: ChatTurnRequest = serde_json::from_str(&json).unwrap();
+        assert!(decoded.mode.is_endless());
+        assert!(decoded.max_agent_steps.is_none());
     }
 }

@@ -21,14 +21,15 @@ use dioxus_free_icons::icons::bs_icons::{
     BsGear, BsLayoutSidebar, BsLayoutSidebarInsetReverse, BsLayoutSidebarReverse,
 };
 use dioxus_free_icons::icons::bs_icons::{BsIntersect, BsLayoutSidebarInset, BsStopFill};
-use dioxus_free_icons::icons::ld_icons::{
-    LdArrowUp, LdBug, LdCheck, LdChevronDown, LdChevronRight, LdChevronUp, LdChevronsDown, LdCopy,
-    LdDownload, LdEllipsis, LdEye, LdFileSearch, LdFolder, LdGlobe, LdInfinity, LdListTodo, LdMessageCircle,
-    LdMessageSquare, LdPaperclip, LdPencil, LdPlus, LdRefreshCw, LdSave, LdScrollText, LdSearch,
-    LdShieldCheck, LdSparkles, LdTrash2, LdUndo2, LdWandSparkles, LdWifi, LdX,
-};
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 use dioxus_free_icons::icons::ld_icons::LdShare2;
+use dioxus_free_icons::icons::ld_icons::{
+    LdArrowUp, LdBug, LdCheck, LdChevronDown, LdChevronRight, LdChevronUp, LdChevronsDown, LdCopy,
+    LdDownload, LdEllipsis, LdEye, LdFileSearch, LdFolder, LdGlobe, LdInfinity, LdListTodo,
+    LdMessageCircle, LdMessageSquare, LdPaperclip, LdPencil, LdPlus, LdRefreshCw, LdSave,
+    LdScrollText, LdSearch, LdShieldCheck, LdSparkles, LdTrash2, LdUndo2, LdWandSparkles, LdWifi,
+    LdX,
+};
 use dioxus_free_icons::Icon;
 use keyboard_types::{Key, Modifiers};
 
@@ -47,8 +48,7 @@ use crate::chat::{
     ChatPendingAttachment, ChatThinkingHydrator, ChatThinkingPanel, ChatUserSeg,
     ComposerBridgeEvent, PluginComposerInsertEvent, StepPhase, ThinkingStatus, ToolStatus,
     TraceFileOpen, UiAgentThinking, UiChatMessage, UiThinkingStep, UiThinkingTool, UiUsageRow,
-    COMPOSER_ROOT_EDIT, COMPOSER_ROOT_MAIN, INSTALL_BRIDGE_JS,
-    INSTALL_PLUGIN_COMPOSER_BRIDGE_JS,
+    COMPOSER_ROOT_EDIT, COMPOSER_ROOT_MAIN, INSTALL_BRIDGE_JS, INSTALL_PLUGIN_COMPOSER_BRIDGE_JS,
 };
 use crate::custom_chat_models::CustomChatModelPref;
 use crate::persona;
@@ -81,28 +81,28 @@ use crate::shell::style::{
     CHAT_NEW_TASK_HINT_HOST, CHAT_NEW_TASK_HINT_LATER, CHAT_NEW_TASK_HINT_NEW,
     CHAT_NEW_TASK_HINT_TEXT, CHAT_RESIZER, CHAT_SEND_BTN, CHAT_SEND_ICON, CHAT_SEND_PAUSE,
     CHAT_SEND_READY, CHAT_SHEET_CHECK, CHAT_SHEET_CUSTOM, CHAT_SHEET_CUSTOM_ACTIONS,
-    CHAT_SHEET_PILL_BTN, CHAT_SHEET_CUSTOM_INPUT, CHAT_SHEET_CUSTOM_KEY, CHAT_SHEET_EDIT,
-    CHAT_SHEET_EDIT_ACTIONS, CHAT_SHEET_EDIT_CANCEL, CHAT_SHEET_EDIT_PANEL, CHAT_SHEET_EDIT_SAVE,
-    CHAT_SHEET_GROUP, CHAT_SHEET_GROUP_BODY, CHAT_SHEET_GROUP_CHEVRON, CHAT_SHEET_GROUP_COUNT,
-    CHAT_SHEET_GROUP_PROBE,
-    CHAT_SHEET_GROUP_HEAD, CHAT_SHEET_GROUP_TITLE, CHAT_SHEET_NET_DOT, CHAT_SHEET_OPT,
-    CHAT_SHEET_OPT_MAIN, CHAT_SHEET_OPT_ROW, CHAT_SHEET_SPIN, CHAT_SHEET_SUB, CHAT_SHEET_TITLE,
-    CHAT_SHEET_TITLE_ROW, CHAT_SUBTASK_CHECK, CHAT_SUBTASK_IDX, CHAT_SUBTASK_PANEL,
-    CHAT_SUBTASK_PANEL_COUNT, CHAT_SUBTASK_PANEL_HEAD, CHAT_SUBTASK_PANEL_HOST,
-    CHAT_SUBTASK_PANEL_TITLE, CHAT_SUBTASK_ROW, CHAT_SUBTASK_ROW_DONE, CHAT_SUBTASK_ROW_FAILED,
-    CHAT_SUBTASK_ROW_PENDING, CHAT_SUBTASK_ROW_RUNNING, CHAT_SUBTASK_ITEM_TEXT, CHAT_THREAD, CHAT_THREAD_PANE, CHAT_TOOLBAR_PILL, CHAT_USER_ACTIONS,
-    CHAT_USER_STACK, CHAT_WORKSPACE, CONSOLE_ROOT, CTX_BACKDROP, CTX_ITEM, CTX_ITEM_DANGER,
-    CTX_MENU, DELETE_ROLE_MODAL_BACKDROP, FS_CTX_SEP, INSTALLED_BTN, INSTALLED_BTN_LEARN,
-    INSTALLED_BTN_ON, INSTALLED_BTN_REMOVE, INSTALLED_EMPTY_ICON, MAIN_BODY, PERSONA_PROMPT_CARD,
-    PERSONA_PROMPT_HEADER, PERSONA_PROMPT_ICON, PERSONA_PROMPT_TITLE, PERSONA_TEXTAREA,
-    ROLE_ACTIONS, ROLE_AVATAR, ROLE_AVATAR_IMG, ROLE_BTN, ROLE_BTN_ICON, ROLE_BTN_SECONDARY,
-    ROLE_DIVIDER, ROLE_HEADER, ROLE_HEADING, ROLE_HEADING_TEXT, ROLE_NAME_INPUT, ROLE_PANEL,
-    ROLE_SUBTITLE, SETTINGS_SAVED, SIDEBAR, SIDEBAR_HIDDEN, SIDEBAR_SCROLL, SIDEBAR_SHUTTING,
-    SKILLS, SKILLS_ACTION, SKILLS_ACTIONS, SKILLS_BADGE, SKILLS_BANNER, SKILLS_BODY, SKILLS_DESC,
-    SKILLS_DETAIL, SKILLS_DETAIL_ACTIONS, SKILLS_DETAIL_DESC, SKILLS_DETAIL_EMPTY,
-    SKILLS_DETAIL_EMPTY_H3, SKILLS_DETAIL_EMPTY_P, SKILLS_DETAIL_H2, SKILLS_DETAIL_HEAD,
-    SKILLS_DETAIL_ICON, SKILLS_DETAIL_PANE, SKILLS_DETAIL_SLUG, SKILLS_DETAIL_TITLES, SKILLS_EMPTY,
-    SKILLS_HEADER, SKILLS_HOT, SKILLS_ICON, SKILLS_LIST, SKILLS_META, SKILLS_ROW, SKILLS_SEARCH,
+    CHAT_SHEET_CUSTOM_INPUT, CHAT_SHEET_CUSTOM_KEY, CHAT_SHEET_EDIT, CHAT_SHEET_EDIT_ACTIONS,
+    CHAT_SHEET_EDIT_CANCEL, CHAT_SHEET_EDIT_PANEL, CHAT_SHEET_EDIT_SAVE, CHAT_SHEET_GROUP,
+    CHAT_SHEET_GROUP_BODY, CHAT_SHEET_GROUP_CHEVRON, CHAT_SHEET_GROUP_COUNT, CHAT_SHEET_GROUP_HEAD,
+    CHAT_SHEET_GROUP_PROBE, CHAT_SHEET_GROUP_TITLE, CHAT_SHEET_NET_DOT, CHAT_SHEET_OPT,
+    CHAT_SHEET_OPT_MAIN, CHAT_SHEET_OPT_ROW, CHAT_SHEET_PILL_BTN, CHAT_SHEET_SPIN, CHAT_SHEET_SUB,
+    CHAT_SHEET_TITLE, CHAT_SHEET_TITLE_ROW, CHAT_SUBTASK_CHECK, CHAT_SUBTASK_IDX,
+    CHAT_SUBTASK_ITEM_TEXT, CHAT_SUBTASK_PANEL, CHAT_SUBTASK_PANEL_COUNT, CHAT_SUBTASK_PANEL_HEAD,
+    CHAT_SUBTASK_PANEL_HOST, CHAT_SUBTASK_PANEL_TITLE, CHAT_SUBTASK_ROW, CHAT_SUBTASK_ROW_DONE,
+    CHAT_SUBTASK_ROW_FAILED, CHAT_SUBTASK_ROW_PENDING, CHAT_SUBTASK_ROW_RUNNING, CHAT_THREAD,
+    CHAT_THREAD_PANE, CHAT_TOOLBAR_PILL, CHAT_USER_ACTIONS, CHAT_USER_STACK, CHAT_WORKSPACE,
+    CONSOLE_ROOT, CTX_BACKDROP, CTX_ITEM, CTX_ITEM_DANGER, CTX_MENU, DELETE_ROLE_MODAL_BACKDROP,
+    FS_CTX_SEP, INSTALLED_BTN, INSTALLED_BTN_LEARN, INSTALLED_BTN_ON, INSTALLED_BTN_REMOVE,
+    INSTALLED_EMPTY_ICON, MAIN_BODY, PERSONA_PROMPT_CARD, PERSONA_PROMPT_HEADER,
+    PERSONA_PROMPT_ICON, PERSONA_PROMPT_TITLE, PERSONA_TEXTAREA, ROLE_ACTIONS, ROLE_AVATAR,
+    ROLE_AVATAR_IMG, ROLE_BTN, ROLE_BTN_ICON, ROLE_BTN_SECONDARY, ROLE_DIVIDER, ROLE_HEADER,
+    ROLE_HEADING, ROLE_HEADING_TEXT, ROLE_NAME_INPUT, ROLE_PANEL, ROLE_SUBTITLE, SETTINGS_SAVED,
+    SIDEBAR, SIDEBAR_HIDDEN, SIDEBAR_SCROLL, SIDEBAR_SHUTTING, SKILLS, SKILLS_ACTION,
+    SKILLS_ACTIONS, SKILLS_BADGE, SKILLS_BANNER, SKILLS_BODY, SKILLS_DESC, SKILLS_DETAIL,
+    SKILLS_DETAIL_ACTIONS, SKILLS_DETAIL_DESC, SKILLS_DETAIL_EMPTY, SKILLS_DETAIL_EMPTY_H3,
+    SKILLS_DETAIL_EMPTY_P, SKILLS_DETAIL_H2, SKILLS_DETAIL_HEAD, SKILLS_DETAIL_ICON,
+    SKILLS_DETAIL_PANE, SKILLS_DETAIL_SLUG, SKILLS_DETAIL_TITLES, SKILLS_EMPTY, SKILLS_HEADER,
+    SKILLS_HOT, SKILLS_ICON, SKILLS_LIST, SKILLS_META, SKILLS_ROW, SKILLS_SEARCH,
     SKILLS_SEARCH_ICON, SKILLS_SEARCH_INPUT, SKILLS_SKEL_DESC, SKILLS_SKEL_TITLE, SKILLS_STATE,
     SKILLS_STATIONS, SKILLS_STATION_BTN, SKILLS_TITLE, SKILLS_TOGGLE, SKILLS_TOGGLE_BTN,
     SKILL_CARD_ICON, SKILL_INSTALLED_BTN, SKILL_INSTALL_BTN, SKILL_MARKET_META, SKILL_SOURCE,
@@ -115,10 +115,9 @@ use crate::shell::style::{
     API_MODAL_CANCEL, API_MODAL_SUBMIT, AUTH_LABEL, TERMINAL_PANEL, TERMINAL_TOOLBAR,
     TERMINAL_TOOLBAR_ACTIONS, TERMINAL_TOOLBAR_BTN, TERMINAL_TOOLBAR_TITLE, TERMINAL_UNAVAILABLE,
     TERMINAL_UNAVAILABLE_HINT, WEB_TITLEBAR, WEB_TITLEBAR_ACTIONS, WEB_TITLEBAR_ACTIONS_END,
-    WEB_TITLEBAR_BTN, WEB_TITLEBAR_ICON, WEB_TITLEBAR_PATH_ICON_LEFT,
-    WEB_TITLEBAR_PATH_ICON_RIGHT, WEB_TITLEBAR_PATH_INPUT, WEB_TITLEBAR_PATH_WRAP,
-    WEB_TITLEBAR_REVEAL, WEB_TITLEBAR_SWITCH_ICON_OUTSIDE, WEB_TITLEBAR_SWITCH_WRAP,
-    WEB_TITLEBAR_TOP,
+    WEB_TITLEBAR_BTN, WEB_TITLEBAR_ICON, WEB_TITLEBAR_PATH_ICON_LEFT, WEB_TITLEBAR_PATH_ICON_RIGHT,
+    WEB_TITLEBAR_PATH_INPUT, WEB_TITLEBAR_PATH_WRAP, WEB_TITLEBAR_REVEAL,
+    WEB_TITLEBAR_SWITCH_ICON_OUTSIDE, WEB_TITLEBAR_SWITCH_WRAP, WEB_TITLEBAR_TOP,
 };
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 use crate::web::llm_config;
@@ -131,7 +130,7 @@ use protocol::{
     DEFAULT_CHAT_MAX_AGENT_STEPS,
 };
 
-/// 聊天栏工具条里的 Agent 工作模式（图：Agent / Ask / Plan / Multitask）。
+/// 聊天栏工具条里的 Agent 工作模式（图：Agent / Ask / Plan / Multitask / Endless）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChatAgentMode {
     Agent,
@@ -141,10 +140,18 @@ enum ChatAgentMode {
     #[allow(dead_code)]
     Debug,
     Multitask,
+    /// 持续运行，直到用户点停止；不把阶段性回答当最终结果。
+    Endless,
 }
 
 impl ChatAgentMode {
-    const VISIBLE: [Self; 4] = [Self::Agent, Self::Ask, Self::Plan, Self::Multitask];
+    const VISIBLE: [Self; 5] = [
+        Self::Agent,
+        Self::Ask,
+        Self::Plan,
+        Self::Multitask,
+        Self::Endless,
+    ];
 
     fn label(self) -> &'static str {
         match self {
@@ -153,9 +160,11 @@ impl ChatAgentMode {
             Self::Debug => "Debug",
             Self::Multitask => "Multitask",
             Self::Ask => "Ask",
+            Self::Endless => "Endless",
         }
     }
 
+    /// Endless 是单个连续长跑，不是并行扇出；busy 时仍通过停止按钮结束。
     fn allows_parallel(self) -> bool {
         matches!(self, Self::Multitask)
     }
@@ -167,6 +176,7 @@ impl ChatAgentMode {
             Self::Debug => protocol::ChatTurnMode::Debug,
             Self::Multitask => protocol::ChatTurnMode::Multitask,
             Self::Ask => protocol::ChatTurnMode::Ask,
+            Self::Endless => protocol::ChatTurnMode::Endless,
         }
     }
 
@@ -177,6 +187,7 @@ impl ChatAgentMode {
             protocol::ChatTurnMode::Debug => Self::Debug,
             protocol::ChatTurnMode::Multitask => Self::Multitask,
             protocol::ChatTurnMode::Ask => Self::Ask,
+            protocol::ChatTurnMode::Endless => Self::Endless,
         }
     }
 }
@@ -788,10 +799,18 @@ struct CenterTabCacheEntry {
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum CenterTabKindCache {
     Role,
-    SkillInstalled { slug: String },
-    SkillMarket { key: String },
-    Plugin { key: String },
-    File { path: String },
+    SkillInstalled {
+        slug: String,
+    },
+    SkillMarket {
+        key: String,
+    },
+    Plugin {
+        key: String,
+    },
+    File {
+        path: String,
+    },
     WebBrowser {
         url: String,
         #[serde(default)]
@@ -1329,7 +1348,10 @@ impl CenterTab {
         Self::new(
             format!("{CENTER_TAB_WEB_BROWSER_PREFIX}{next}"),
             super::browser::browser_tab_title(""),
-            CenterTabKind::WebBrowser { url: String::new(), plugin_id: None },
+            CenterTabKind::WebBrowser {
+                url: String::new(),
+                plugin_id: None,
+            },
         )
     }
 }
@@ -3566,7 +3588,7 @@ fn ChatUsageRow(row: UiUsageRow) -> Element {
 /// 把 class 盖回 `is-empty`，占位符叠在尚未清掉的正文上（发送后残留字）。
 /// `disabled` 才会把 `contenteditable` 关掉；`busy` 只挡住 Enter 发送，不锁输入。
 /// **Enter** → `enter_tick += 1`；**Shift+Enter** 换行。
-/// Agent 模式 busy 时 Enter 吞掉、草稿保留；Multitask 可继续发并行任务。
+/// Agent / Endless 模式 busy 时 Enter 吞掉、草稿保留；Multitask 可继续发并行任务。
 #[component]
 fn ChatComposerCe(
     root_id: String,
@@ -4365,7 +4387,11 @@ pub fn Console(
         }
         if let Some(view) = link.s.as_deref() {
             if view == "installed" || view == "market" {
-                let view: &'static str = if view == "market" { "market" } else { "installed" };
+                let view: &'static str = if view == "market" {
+                    "market"
+                } else {
+                    "installed"
+                };
                 skill_view.set(view);
             }
         }
@@ -5198,10 +5224,13 @@ pub fn Console(
             let terminal_scrollback = terminal_snapshot_for_turn(turn_agent_mode);
             // 当前中间栏若是插件预览页，把插件 id 作为提示传给服务端做 MCP 优先调度。
             let preview_plugin_id = active_center_id().and_then(|id| {
-                center_tabs().into_iter().find(|t| t.id == id).and_then(|t| match t.kind {
-                    CenterTabKind::WebBrowser { plugin_id, .. } => plugin_id,
-                    _ => None,
-                })
+                center_tabs()
+                    .into_iter()
+                    .find(|t| t.id == id)
+                    .and_then(|t| match t.kind {
+                        CenterTabKind::WebBrowser { plugin_id, .. } => plugin_id,
+                        _ => None,
+                    })
             });
             #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
             let mcp_context = if let Some(id) = preview_plugin_id.as_deref() {
@@ -5221,7 +5250,11 @@ pub fn Console(
                 messages: dto,
                 system: Some(system),
                 model: model_for_turn,
-                max_agent_steps: Some(DEFAULT_CHAT_MAX_AGENT_STEPS),
+                max_agent_steps: if turn_mode.is_endless() {
+                    None
+                } else {
+                    Some(DEFAULT_CHAT_MAX_AGENT_STEPS)
+                },
                 mode: turn_mode,
                 disable_tools: turn_mode.is_ask(),
                 terminal_scrollback,
@@ -8706,6 +8739,15 @@ pub fn Console(
                                                     class: CHAT_AGENT_MODE_BTN_ICON,
                                                 }
                                             },
+                                            ChatAgentMode::Endless => rsx! {
+                                                Icon {
+                                                    icon: LdRefreshCw,
+                                                    width: 15,
+                                                    height: 15,
+                                                    fill: "currentColor",
+                                                    class: CHAT_AGENT_MODE_BTN_ICON,
+                                                }
+                                            },
                                             ChatAgentMode::Ask => rsx! {
                                                 Icon {
                                                     icon: LdMessageSquare,
@@ -8773,6 +8815,14 @@ pub fn Console(
                                                                     ChatAgentMode::Multitask => rsx! {
                                                                         Icon {
                                                                             icon: BsIntersect,
+                                                                            width: 15,
+                                                                            height: 15,
+                                                                            fill: "currentColor",
+                                                                        }
+                                                                    },
+                                                                    ChatAgentMode::Endless => rsx! {
+                                                                        Icon {
+                                                                            icon: LdRefreshCw,
                                                                             width: 15,
                                                                             height: 15,
                                                                             fill: "currentColor",

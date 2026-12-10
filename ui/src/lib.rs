@@ -314,9 +314,7 @@ fn WebAppShell() -> Element {
             base.p = "settings".to_string();
             base.s = Some(match settings_section() {
                 crate::shell::settings_page::SettingsSection::General => "general".to_string(),
-                crate::shell::settings_page::SettingsSection::ModelSettings => {
-                    "model".to_string()
-                }
+                crate::shell::settings_page::SettingsSection::ModelSettings => "model".to_string(),
                 crate::shell::settings_page::SettingsSection::About => "about".to_string(),
             });
         }
