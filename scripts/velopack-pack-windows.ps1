@@ -25,7 +25,7 @@ $EnvSigning = Join-Path $Root '.env.signing'
 $RepoUrl = if ($env:VPK_REPO_URL) { $env:VPK_REPO_URL } else { 'https://github.com/1usdc/pusa' }
 $PackId = if ($env:VPK_PACK_ID) { $env:VPK_PACK_ID } else { 'Pusa' }
 $Channel = if ($env:VPK_CHANNEL) { $env:VPK_CHANNEL } else { 'win-x64' }
-$MainExe = 'desktop.exe'
+$MainExe = 'Pusa.exe'
 
 function Load-EnvSigning {
     if (-not (Test-Path $EnvSigning)) { return }
@@ -96,6 +96,15 @@ function New-AzureSignMetadata {
         CertificateProfileName = $env:AZURE_TS_PROFILE
     } | ConvertTo-Json | Set-Content -Path $path -Encoding UTF8
     return $path
+}
+
+# dotnet 全局工具目录可能不在当前会话 PATH（装完 vpk 未重开终端），进程内补一次
+if (-not (Get-Command vpk -ErrorAction SilentlyContinue)) {
+    $dotnetTools = Join-Path $env:USERPROFILE '.dotnet\tools'
+    if (Test-Path (Join-Path $dotnetTools 'vpk.exe')) {
+        $env:PATH = "$dotnetTools;$env:PATH"
+        Write-Host "PATH: +$dotnetTools（vpk）"
+    }
 }
 
 if (-not (Get-Command vpk -ErrorAction SilentlyContinue)) {

@@ -1,4 +1,4 @@
-# 发版产物体检：`extensions/` 与 `skills/` 是开发期专用目录，只活在源码树里，绝不能进安装包。
+﻿# 发版产物体检：`extensions/` 与 `skills/` 是开发期专用目录，只活在源码树里，绝不能进安装包。
 # 用法： powershell -File scripts/check-bundle-clean.ps1 -Target <bundle/staging 路径>
 param(
     [Parameter(Mandatory = $true)][string]$Target
