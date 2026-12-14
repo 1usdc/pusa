@@ -22,6 +22,7 @@ fn tool_label(tool: &str) -> &'static str {
         "install_skill" => "安装技能",
         "read_terminal_error" => "读取终端错误",
         "spawn_subagent" => "派生子 Agent",
+        "Terminal" => "集成终端（服务器 shell 权限）",
         _ => "未知工具",
     }
 }

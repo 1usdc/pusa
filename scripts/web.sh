@@ -29,6 +29,12 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 {
+	printf '%s\n' '# WebSocket（/v1/terminal/ws）透传 Upgrade；普通请求保持空 Connection。'
+	printf '%s\n' 'map $http_upgrade $connection_upgrade {'
+	printf '%s\n' '    default upgrade;'
+	printf '%s\n' "    ''      '';"
+	printf '%s\n' '}'
+	printf '%s\n' ''
 	printf '%s\n' 'server {'
 	printf '%s\n' '    listen 80;'
 	printf '%s\n' '    server_name localhost;'
@@ -40,10 +46,12 @@ trap cleanup EXIT INT TERM
 	printf '%s\n' '        proxy_set_header X-Real-IP $remote_addr;'
 	printf '%s\n' '        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;'
 	printf '%s\n' '        proxy_set_header X-Forwarded-Proto $scheme;'
+	printf '%s\n' '        proxy_set_header Upgrade $http_upgrade;'
+	printf '%s\n' '        proxy_set_header Connection $connection_upgrade;'
 	printf '%s\n' '        proxy_buffering off;'
 	printf '%s\n' '        proxy_cache off;'
 	printf '%s\n' '        proxy_connect_timeout 5s;'
-	printf '%s\n' '        proxy_send_timeout 10s;'
+	printf '%s\n' '        proxy_send_timeout 86400s;'
 	printf '%s\n' '        proxy_read_timeout 86400s;'
 	printf '%s\n' '    }'
 	printf '%s\n' ''

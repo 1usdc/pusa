@@ -1671,6 +1671,9 @@ pub(crate) const API_MODAL_CANCEL: &str = "h-[3rem] rounded-[0.9rem] border-0 in
 
 pub(crate) const API_MODAL_SUBMIT: &str = "h-[3rem] rounded-[0.9rem] border-0 inline-flex items-center justify-center text-[0.92rem] font-black text-primary bg-[var(--button-primary)] shadow-[0_14px_32px_var(--shadow-color)] cursor-default";
 
+/// 弹窗「危险操作」确认键（删除等不可撤销动作）。
+pub(crate) const API_MODAL_DANGER: &str = "h-[3rem] rounded-[0.9rem] border-0 inline-flex items-center justify-center text-[0.92rem] font-black text-white bg-[var(--ac-color-ef4444,#ef4444)] shadow-[0_14px_32px_var(--shadow-color)] cursor-default";
+
 // —— 角色面板（人格 / 插件 / 应用弹窗共用按钮）——
 
 pub(crate) const ROLE_PANEL: &str = "w-full max-w-[1160px] mx-auto box-border px-[2.75rem] pt-[2.2rem] pb-[2rem] rounded-[1.15rem] bg-primary shadow-[0_26px_70px_var(--shadow-color),inset_0_1px_0_var(--shadow-color)]";

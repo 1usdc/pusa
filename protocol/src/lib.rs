@@ -142,6 +142,11 @@ pub struct ChatTurnRequest {
     /// 缺省为 `None`（旧客户端不传，按「不做幂等」处理）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_turn_id: Option<String>,
+    /// Host 提供集成终端：为 true 时 core 把 `exec_bash` 委托给 UI 终端执行
+    /// （经 `SseEvent::TerminalExec` + `pusa_runtime_terminal_result` 回传），
+    /// 命令在用户可见的终端面板里真实运行。桌面端置 true，Web/服务端保持 false。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terminal_host: bool,
 }
 
 /// 会话列表中的摘要。
@@ -523,6 +528,19 @@ pub enum SseEvent {
         run_id: i64,
         reason: String,
     },
+    /// core 请求在宿主（UI 集成终端）里执行一条命令。
+    /// 宿主执行完后必须调用 `pusa_runtime_terminal_result(id, exit_code, output)` 回传，
+    /// 否则 core 在超时后回落到自己进程内执行。
+    TerminalExec {
+        /// 本轮内唯一的请求 id，回传时原样带回。
+        id: i64,
+        command: String,
+        cwd: String,
+        timeout_sec: u64,
+        /// 发起该命令的工具调用 id（终端面板可用它做命名/去重）。
+        #[serde(default)]
+        tool_call_id: String,
+    },
     /// 本轮未能进入执行：会话被别的 run 占用、重复提交或状态机拒绝。
     /// 客户端应拉一次消息/run 详情自愈，而不是继续等流。
     TurnRejected {
@@ -558,6 +576,7 @@ impl SseEvent {
             Self::RunStarted { .. } => "run_started",
             Self::RunCancelled { .. } => "run_cancelled",
             Self::TurnRejected { .. } => "turn_rejected",
+            Self::TerminalExec { .. } => "terminal_exec",
         }
     }
 }
@@ -1141,10 +1160,18 @@ pub const ALL_TOOLS: &[&str] = &[
     "install_skill",
     "read_terminal_error",
     "spawn_subagent",
+    // Web 端集成终端（服务端 PTY over WebSocket）：授权即等于可执行任意 shell 命令。
+    "Terminal",
 ];
 
 /// 普通用户默认权限：只保留技能检索，不含文件浏览/搜索/写入与 shell。
 pub const DEFAULT_USER_TOOLS: &[&str] = &["search_skills", "search_market_skills"];
+
+/// 仅宿主（server / UI）使用的权限键，不属于 pusa-core 的 Agent 工具。
+///
+/// 这些名字会出现在 [`ALL_TOOLS`] 里供管理员授权，但下发聊天请求前必须剔除，
+/// 否则 core 会收到它不认识的工具名。
+pub const HOST_POLICY_TOOLS: &[&str] = &["Terminal"];
 
 /// 用户角色。只有 `Admin` 能访问 `/v1/admin/*`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1466,6 +1493,7 @@ mod tests {
             mcp: None,
             preview_plugin_id: None,
             client_turn_id: None,
+            terminal_host: false,
         };
         let json = serde_json::to_string(&req).unwrap();
         assert!(json.contains("\"mode\":\"ask\""));
@@ -1499,6 +1527,7 @@ mod tests {
             mcp: None,
             preview_plugin_id: None,
             client_turn_id: None,
+            terminal_host: false,
         };
         let json = serde_json::to_string(&req).unwrap();
         assert!(json.contains("\"mode\":\"endless\""));

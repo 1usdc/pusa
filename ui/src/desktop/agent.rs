@@ -100,6 +100,22 @@ pub fn runtime_ctx() -> anyhow::Result<RuntimeContext> {
     ))
 }
 
+/// 进程启动后回收上一进程遗留的 run（只做一次）。
+///
+/// dx 热重载 / 直接退出都会杀掉进程，DB 里最后一条 run 可能永远停在 running 并占着
+/// 会话租约；这里在首次拉取会话历史前回收，避免首条消息收到 `conversation_busy`。
+///
+/// 返回 `None` 表示本进程已回收过（多窗口共享进程时后续窗口直接跳过）。
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+pub async fn recover_orphan_runs_once() -> anyhow::Result<Option<usize>> {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::SeqCst) {
+        return Ok(None);
+    }
+    let ctx = runtime_ctx()?;
+    Ok(Some(ctx.recover_orphan_runs().await?))
+}
+
 /// 桌面端中止当前流式对话（对应 Web 的 `AbortController`）。
 ///
 /// 底层 FFI 仍可能跑完本轮 Agent；这里只停止向 UI 推事件，并立刻结束本轮等待。

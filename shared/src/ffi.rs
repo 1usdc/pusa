@@ -27,6 +27,7 @@ type FnCallStream = unsafe extern "C" fn(
 type FnSpawn = unsafe extern "C" fn(*mut c_void);
 type FnPump = unsafe extern "C" fn(*mut c_void, StreamCb, *mut c_void);
 type FnPath = unsafe extern "C" fn() -> *mut c_char;
+type FnTerminalResult = unsafe extern "C" fn(i64, i32, *const c_char) -> i32;
 
 struct Api {
     _lib: &'static Library,
@@ -39,6 +40,8 @@ struct Api {
     pump: FnPump,
     project_root: FnPath,
     enriched_path: FnPath,
+    /// 宿主终端执行结果回传；旧版 core 没有这个符号，按缺失处理。
+    terminal_result: Option<FnTerminalResult>,
 }
 
 fn dylib_name() -> &'static str {
@@ -109,6 +112,8 @@ fn load_api() -> Result<Api> {
                     let pump: FnPump = *lib.get(b"pusa_runtime_start_strategy_event_pump\0")?;
                     let project_root: FnPath = *lib.get(b"pusa_project_root\0")?;
                     let enriched_path: FnPath = *lib.get(b"pusa_enriched_path\0")?;
+                    let terminal_result: Option<FnTerminalResult> =
+                        lib.get(b"pusa_runtime_terminal_result\0").ok().map(|f| *f);
                     return Ok(Api {
                         _lib: lib,
                         open,
@@ -120,6 +125,7 @@ fn load_api() -> Result<Api> {
                         pump,
                         project_root,
                         enriched_path,
+                        terminal_result,
                     });
                 }
             }
@@ -362,4 +368,19 @@ pub fn enriched_path() -> OsString {
 
 pub fn args_empty() -> Value {
     json!({})
+}
+
+/// 回传宿主终端里一条 `TerminalExec` 的执行结果。
+/// 返回 `false` 表示 core 已放弃等待（超时/取消）或旧 DLL 没有该入口。
+pub fn terminal_result(id: i64, exit_code: i32, output: &str) -> bool {
+    let Ok(a) = api() else {
+        return false;
+    };
+    let Some(f) = a.terminal_result else {
+        return false;
+    };
+    let Ok(c) = CString::new(output) else {
+        return false;
+    };
+    unsafe { (f)(id, exit_code, c.as_ptr()) == 1 }
 }

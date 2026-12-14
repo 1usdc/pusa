@@ -5,6 +5,7 @@ mod auth;
 mod plugins;
 
 use auth::{PluginTicketStore, SessionStore, UserStore};
+use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Extension, Path, Query, Request, State};
 use axum::http::Method;
 use axum::http::StatusCode;
@@ -261,6 +262,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/v1/fs/rename", post(fs_rename))
         .route("/v1/fs/delete", delete(fs_delete))
         .route("/v1/fs/root", get(fs_root_get).post(fs_root_set))
+        .route("/v1/fs/search", get(fs_search))
+        // Web 端集成终端：服务端真 PTY，浏览器 xterm.js 通过 WebSocket 直连。
+        .route("/v1/terminal/ws", get(terminal_ws))
         .route("/v1/admin/tools", get(admin_tools))
         .route(
             "/v1/admin/users",
@@ -2102,16 +2106,23 @@ async fn chat_stream(
 ) -> Sse<UnboundedReceiverStream<Result<Event, Infallible>>> {
     // 管理员全开；普通用户按后台白名单禁用工具。请求级禁用只会被并集，不会被解禁。
     let mut req = req;
-    let user_disabled = state.hub.users.disabled_tools_for(user.role, &user.user);
-    if !user_disabled.is_empty() {
-        let mut merged = req.disabled_tools.take().unwrap_or_default();
-        for tool in user_disabled {
-            if !merged.iter().any(|t| t == &tool) {
-                merged.push(tool);
-            }
+    // 宿主权限键（如 Terminal）不是 Agent 工具，绝不能下发给 core。
+    let mut merged = req
+        .disabled_tools
+        .take()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|t| !protocol::HOST_POLICY_TOOLS.contains(&t.as_str()))
+        .collect::<Vec<String>>();
+    for tool in state.hub.users.disabled_tools_for(user.role, &user.user) {
+        if protocol::HOST_POLICY_TOOLS.contains(&tool.as_str()) {
+            continue;
         }
-        req.disabled_tools = Some(merged);
+        if !merged.iter().any(|t| t == &tool) {
+            merged.push(tool);
+        }
     }
+    req.disabled_tools = if merged.is_empty() { None } else { Some(merged) };
 
     // MCP 工具只由服务端按插件 manifest 发现；覆盖客户端传值，避免伪造工具或身份。
     // preview_plugin_id 仅作为排序提示；非法 id 会被发现逻辑自然忽略。
@@ -2486,6 +2497,697 @@ async fn fs_root_set(
         "ok": true,
         "root": new_root.to_string_lossy().to_string(),
     })))
+}
+
+// ============ Web 端工作区搜索（/v1/fs/search） ============
+
+/// 单次搜索最多返回的匹配数 / 文件数（与桌面端侧栏搜索对齐）。
+const SEARCH_MAX_MATCHES: usize = 2000;
+const SEARCH_MAX_FILES: usize = 200;
+/// 命中行展示上限（字符），超出时围绕命中位置开窗。
+const SEARCH_MAX_LINE_CHARS: usize = 240;
+
+/// `?q=&path=&case=&regex=&whole=&include=&exclude=`。
+#[derive(Debug, Deserialize)]
+struct FsSearchQuery {
+    /// 搜索根目录；缺省用当前工作区根（fs_root）。
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    case: Option<bool>,
+    #[serde(default)]
+    regex: Option<bool>,
+    #[serde(default)]
+    whole: Option<bool>,
+    #[serde(default)]
+    include: Option<String>,
+    #[serde(default)]
+    exclude: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct FsSearchHit {
+    line_no: u32,
+    line: String,
+    start: usize,
+    end: usize,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct FsSearchFile {
+    path: String,
+    rel: String,
+    hits: Vec<FsSearchHit>,
+}
+
+/// 搜索结果：`error` 非空时 UI 直接显示该文案（不复用 HTTP 错误，便于展示 rg 提示）。
+#[derive(Debug, Default, serde::Serialize)]
+struct FsSearchOutcome {
+    files: Vec<FsSearchFile>,
+    match_count: usize,
+    truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+struct FsSearchRequest {
+    root: PathBuf,
+    query: String,
+    case_sensitive: bool,
+    whole_word: bool,
+    regex: bool,
+    include: String,
+    exclude: String,
+}
+
+/// GET `/v1/fs/search`：在 jail 内做内容搜索（优先 ripgrep，缺失时退回内置扫描）。
+/// 需要 "Read" 权限。
+async fn fs_search(
+    State(state): State<AppState>,
+    Extension(user): Extension<UserCtx>,
+    Query(q): Query<FsSearchQuery>,
+) -> Result<Json<FsSearchOutcome>, Response> {
+    fs_require_tool(&state.hub, &user, "Read")?;
+    let root = match q.path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(p) => fs_resolve_path(&state.hub, p).map_err(fs_err)?,
+        None => state.hub.fs_root.lock().unwrap().clone(),
+    };
+    let query = q.q.unwrap_or_default().trim().to_string();
+    if query.is_empty() {
+        return Ok(Json(FsSearchOutcome::default()));
+    }
+    let req = FsSearchRequest {
+        root,
+        query,
+        case_sensitive: q.case.unwrap_or(false),
+        whole_word: q.whole.unwrap_or(false),
+        regex: q.regex.unwrap_or(false),
+        include: q.include.unwrap_or_default(),
+        exclude: q.exclude.unwrap_or_default(),
+    };
+    // rg 是阻塞进程，放 spawn_blocking，避免占住 async worker。
+    let outcome = tokio::task::spawn_blocking(move || run_fs_search(req))
+        .await
+        .unwrap_or_else(|e| Err(format!("搜索任务失败：{e}")));
+    Ok(Json(match outcome {
+        Ok(v) => v,
+        Err(error) => FsSearchOutcome {
+            error: Some(error),
+            ..FsSearchOutcome::default()
+        },
+    }))
+}
+
+fn run_fs_search(req: FsSearchRequest) -> Result<FsSearchOutcome, String> {
+    if !req.root.is_dir() {
+        return Err("工作区目录不存在。".into());
+    }
+    match search_with_rg(&req) {
+        Ok(Some(out)) => Ok(out),
+        // 服务器没装 rg：正则搜索无法降级，直接给出提示。
+        Ok(None) if req.regex => Err("正则搜索需要服务器已安装 ripgrep（rg）。".into()),
+        Ok(None) => search_by_walk(&req),
+        Err(e) => Err(e),
+    }
+}
+
+fn split_globs(raw: &str) -> Vec<String> {
+    raw.split([',', ';', '\n'])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn rel_path(root: &std::path::Path, path: &std::path::Path) -> String {
+    path.strip_prefix(root)
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"))
+}
+
+/// 超长行开窗：围绕命中位置截取 `SEARCH_MAX_LINE_CHARS` 个字符，并同步换算高亮偏移。
+fn truncate_hit_line(line: &str, start: usize, end: usize) -> (String, usize, usize) {
+    let chars: Vec<(usize, char)> = line.char_indices().collect();
+    if chars.len() <= SEARCH_MAX_LINE_CHARS {
+        let s = start.min(line.len());
+        let e = end.min(line.len()).max(s);
+        return (line.to_string(), s, e);
+    }
+    let match_char = chars.iter().position(|(off, _)| *off >= start).unwrap_or(0);
+    let window = SEARCH_MAX_LINE_CHARS;
+    let from = match_char.saturating_sub(window / 4);
+    let to = (from + window).min(chars.len());
+    let from = to.saturating_sub(window);
+    let byte_from = chars[from].0;
+    let byte_to = if to < chars.len() {
+        chars[to].0
+    } else {
+        line.len()
+    };
+    let mut shown = String::new();
+    if from > 0 {
+        shown.push('…');
+    }
+    shown.push_str(&line[byte_from..byte_to]);
+    if to < chars.len() {
+        shown.push('…');
+    }
+    let prefix = if from > 0 { 1 } else { 0 };
+    let hs = if start >= byte_from {
+        (start - byte_from) + prefix
+    } else {
+        prefix
+    };
+    let he = if end >= byte_from {
+        ((end.min(byte_to)) - byte_from) + prefix
+    } else {
+        prefix
+    };
+    let hs = hs.min(shown.len());
+    let he = he.min(shown.len()).max(hs);
+    (shown, hs, he)
+}
+
+/// rg `--json` 行格式（只关心 match）。
+#[derive(Debug, Deserialize)]
+struct RgLine {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    data: Option<RgMatchData>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RgMatchData {
+    #[serde(default)]
+    path: Option<RgTextField>,
+    #[serde(default)]
+    lines: Option<RgTextField>,
+    #[serde(default)]
+    line_number: Option<u64>,
+    #[serde(default)]
+    submatches: Vec<RgSubmatch>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RgTextField {
+    #[serde(default)]
+    text: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RgSubmatch {
+    #[serde(default)]
+    start: Option<usize>,
+    #[serde(default)]
+    end: Option<usize>,
+}
+
+#[derive(Default)]
+struct RgAccumulator {
+    files: Vec<FsSearchFile>,
+    index: HashMap<String, usize>,
+    match_count: usize,
+    truncated: bool,
+}
+
+impl RgAccumulator {
+    fn push_line(&mut self, root: &std::path::Path, line: &str) -> bool {
+        if self.truncated {
+            return false;
+        }
+        let Ok(msg) = serde_json::from_str::<RgLine>(line) else {
+            return false;
+        };
+        if msg.kind != "match" {
+            return false;
+        }
+        let Some(data) = msg.data else { return false };
+        let Some(path) = data.path.and_then(|p| p.text) else {
+            return false;
+        };
+        if path.is_empty() {
+            return false;
+        }
+        let raw_path = std::path::Path::new(&path);
+        let abs = if raw_path.is_absolute() {
+            raw_path.to_path_buf()
+        } else {
+            root.join(raw_path)
+        };
+        let abs_s = abs.to_string_lossy().into_owned();
+        let rel = rel_path(root, &abs);
+        let line_no = data.line_number.unwrap_or(0) as u32;
+        let raw_line = data.lines.and_then(|l| l.text).unwrap_or_default();
+        let raw_line = raw_line.trim_end_matches(['\n', '\r']);
+        let (start, end) = data
+            .submatches
+            .first()
+            .map(|s| (s.start.unwrap_or(0), s.end.unwrap_or(0)))
+            .unwrap_or((0, 0));
+        let (line, hs, he) = truncate_hit_line(raw_line, start, end);
+        let idx = match self.index.get(&abs_s).copied() {
+            Some(i) => i,
+            None => {
+                if self.files.len() >= SEARCH_MAX_FILES {
+                    self.truncated = true;
+                    return true;
+                }
+                let i = self.files.len();
+                self.index.insert(abs_s.clone(), i);
+                self.files.push(FsSearchFile {
+                    path: abs_s,
+                    rel,
+                    hits: Vec::new(),
+                });
+                i
+            }
+        };
+        self.files[idx].hits.push(FsSearchHit {
+            line_no,
+            line,
+            start: hs,
+            end: he,
+        });
+        self.match_count += 1;
+        if self.match_count >= SEARCH_MAX_MATCHES {
+            self.truncated = true;
+        }
+        true
+    }
+
+    fn into_outcome(self) -> FsSearchOutcome {
+        FsSearchOutcome {
+            files: self.files,
+            match_count: self.match_count,
+            truncated: self.truncated,
+            error: None,
+        }
+    }
+}
+
+/// 优先走系统 ripgrep：`Ok(None)` 表示没装 rg，调用方决定降级。
+fn search_with_rg(req: &FsSearchRequest) -> Result<Option<FsSearchOutcome>, String> {
+    use std::io::{BufRead, BufReader, Read};
+    use std::process::{Command, Stdio};
+
+    let mut cmd = Command::new("rg");
+    cmd.arg("--json")
+        .arg("--max-filesize")
+        .arg("2M")
+        .arg("--max-columns")
+        .arg("400")
+        .arg("--max-columns-preview")
+        .arg("-m")
+        .arg("50")
+        .current_dir(&req.root)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for pat in [
+        "!**/.git/**",
+        "!**/node_modules/**",
+        "!**/target/**",
+        "!**/dist/**",
+        "!**/.venv/**",
+        "!**/venv/**",
+    ] {
+        cmd.arg("--glob").arg(pat);
+    }
+    for g in split_globs(&req.include) {
+        cmd.arg("--glob").arg(g);
+    }
+    for g in split_globs(&req.exclude) {
+        cmd.arg("--glob").arg(format!("!{g}"));
+    }
+    if !req.case_sensitive {
+        cmd.arg("-i");
+    }
+    if req.whole_word {
+        cmd.arg("-w");
+    }
+    if !req.regex {
+        cmd.arg("-F");
+    }
+    cmd.arg("--").arg(&req.query).arg(".");
+
+    let mut child = match cmd.spawn() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("启动 ripgrep 失败：{e}")),
+        Ok(c) => c,
+    };
+    let Some(stdout) = child.stdout.take() else {
+        return Err("无法读取 ripgrep 输出。".into());
+    };
+    let mut acc = RgAccumulator::default();
+    for line in BufReader::new(stdout).lines() {
+        let Ok(line) = line else { break };
+        acc.push_line(&req.root, &line);
+        if acc.truncated {
+            let _ = child.kill();
+            break;
+        }
+    }
+    let mut err_text = String::new();
+    if let Some(mut stderr) = child.stderr.take() {
+        let _ = stderr.read_to_string(&mut err_text);
+    }
+    match child.wait() {
+        Ok(s) if !s.success() && s.code() != Some(1) && !acc.truncated => {
+            let err = err_text.trim().to_string();
+            return Err(if err.is_empty() {
+                "ripgrep 搜索失败。".into()
+            } else {
+                err
+            });
+        }
+        Err(_) if !acc.truncated => return Err("ripgrep 搜索中断。".into()),
+        _ => {}
+    }
+    Ok(Some(acc.into_outcome()))
+}
+
+/// 无 rg 时的兜底扫描：只支持字面量（含 ASCII 忽略大小写 / 全字匹配），
+/// 不处理包含/排除 glob（rg 缺失属于降级场景，宁可少筛也别扫爆）。
+fn search_by_walk(req: &FsSearchRequest) -> Result<FsSearchOutcome, String> {
+    const SKIP_DIRS: &[&str] = &[
+        ".git",
+        "node_modules",
+        "target",
+        "dist",
+        "build",
+        ".venv",
+        "venv",
+        "__pycache__",
+    ];
+    const MAX_FILES_SCANNED: usize = 8_000;
+    const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+
+    let needle_cmp = if req.case_sensitive {
+        req.query.clone()
+    } else {
+        req.query.to_ascii_lowercase()
+    };
+    let mut out = FsSearchOutcome::default();
+    let mut scanned = 0usize;
+    let mut stack = vec![req.root.clone()];
+    while let Some(dir) = stack.pop() {
+        if out.truncated {
+            break;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if out.truncated {
+                break;
+            }
+            let Ok(ft) = entry.file_type() else { continue };
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if ft.is_dir() {
+                if SKIP_DIRS.iter().any(|n| name.eq_ignore_ascii_case(n)) {
+                    continue;
+                }
+                stack.push(entry.path());
+                continue;
+            }
+            if !ft.is_file() {
+                continue;
+            }
+            scanned += 1;
+            if scanned > MAX_FILES_SCANNED {
+                out.truncated = true;
+                break;
+            }
+            let path = entry.path();
+            if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(u64::MAX) > MAX_FILE_BYTES {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let Ok(text) = String::from_utf8(bytes) else {
+                continue;
+            };
+            let mut hits: Vec<FsSearchHit> = Vec::new();
+            for (i, raw) in text.lines().enumerate() {
+                let line = raw.trim_end_matches('\r');
+                // ASCII 小写副本字节布局不变，偏移可直接用于原行高亮。
+                let hay_l = if req.case_sensitive {
+                    String::new()
+                } else {
+                    line.to_ascii_lowercase()
+                };
+                let hay: &str = if req.case_sensitive { line } else { &hay_l };
+                let mut from = 0usize;
+                while from <= hay.len() {
+                    let Some(pos) = hay[from..].find(&needle_cmp) else {
+                        break;
+                    };
+                    let start = from + pos;
+                    let end = start + needle_cmp.len();
+                    from = if end > start { end } else { start + 1 };
+                    if req.whole_word && !is_whole_word(line, start, end) {
+                        continue;
+                    }
+                    let (shown, hs, he) = truncate_hit_line(line, start, end);
+                    hits.push(FsSearchHit {
+                        line_no: (i + 1) as u32,
+                        line: shown,
+                        start: hs,
+                        end: he,
+                    });
+                    out.match_count += 1;
+                    if out.match_count >= SEARCH_MAX_MATCHES {
+                        out.truncated = true;
+                        break;
+                    }
+                }
+                if out.truncated {
+                    break;
+                }
+            }
+            if hits.is_empty() {
+                continue;
+            }
+            if out.files.len() >= SEARCH_MAX_FILES {
+                out.truncated = true;
+                break;
+            }
+            out.files.push(FsSearchFile {
+                path: path.to_string_lossy().into_owned(),
+                rel: rel_path(&req.root, &path),
+                hits,
+            });
+        }
+    }
+    Ok(out)
+}
+
+fn is_whole_word(hay: &str, start: usize, end: usize) -> bool {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let before_ok = hay[..start].chars().next_back().map(|c| !is_word(c)).unwrap_or(true);
+    let after_ok = hay[end..].chars().next().map(|c| !is_word(c)).unwrap_or(true);
+    before_ok && after_ok
+}
+
+// ============ Web 端集成终端（/v1/terminal/ws） ============
+
+/// 终端默认 shell：与桌面端集成终端保持一致（Windows 用 COMSPEC，POSIX 用 $SHELL）。
+fn default_terminal_shell() -> String {
+    if cfg!(windows) {
+        std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".to_string())
+    } else {
+        std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string())
+    }
+}
+
+/// 浏览器 → 服务端的控制帧。
+#[derive(Debug, Deserialize)]
+struct TerminalClientMsg {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    data: String,
+    #[serde(default)]
+    cols: u16,
+    #[serde(default)]
+    rows: u16,
+}
+
+/// GET `/v1/terminal/ws`：升级为 WebSocket，在该连接上跑一个服务端 PTY shell。
+///
+/// 鉴权走 `auth_middleware`（浏览器无法给 WS 加自定义头，前端用 `?token=`），
+/// 权限键 `Terminal`：授权即等于可在服务器执行任意命令。
+async fn terminal_ws(
+    State(state): State<AppState>,
+    Extension(user): Extension<UserCtx>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    if let Err(resp) = fs_require_tool(&state.hub, &user, "Terminal") {
+        return resp;
+    }
+    let cwd = state.hub.fs_root.lock().unwrap().clone();
+    info!(actor = %user.user, dir = %cwd.display(), "terminal websocket opened");
+    ws.on_upgrade(move |socket| terminal_session(socket, cwd))
+}
+
+async fn terminal_session(socket: WebSocket, cwd: PathBuf) {
+    use futures_util::{SinkExt, StreamExt};
+    use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+    use std::io::{Read, Write};
+
+    let (mut sink, mut stream) = socket.split();
+    let send_error = |message: String| {
+        serde_json::json!({ "type": "error", "message": message }).to_string()
+    };
+
+    let pty_system = native_pty_system();
+    let pair = match pty_system.openpty(PtySize {
+        rows: 24,
+        cols: 80,
+        pixel_width: 0,
+        pixel_height: 0,
+    }) {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = sink
+                .send(WsMessage::Text(send_error(format!("打开 PTY 失败：{e}"))))
+                .await;
+            return;
+        }
+    };
+
+    let shell = default_terminal_shell();
+    let mut cmd = CommandBuilder::new(&shell);
+    if !cfg!(windows) {
+        cmd.arg("-l");
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        cmd.env("PROMPT_EOL_MARK", "");
+        cmd.env("PATH", shared::tools::file::enriched_path());
+    }
+    if cwd.is_dir() {
+        cmd.cwd(&cwd);
+    }
+
+    let mut child = match pair.slave.spawn_command(cmd) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = sink
+                .send(WsMessage::Text(send_error(format!(
+                    "启动 shell（{shell}）失败：{e}"
+                ))))
+                .await;
+            return;
+        }
+    };
+    drop(pair.slave);
+
+    let mut reader = match pair.master.try_clone_reader() {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = sink
+                .send(WsMessage::Text(send_error(format!("克隆 PTY reader 失败：{e}"))))
+                .await;
+            let _ = child.kill();
+            return;
+        }
+    };
+    let writer = match pair.master.take_writer() {
+        Ok(w) => w,
+        Err(e) => {
+            let _ = sink
+                .send(WsMessage::Text(send_error(format!("获取 PTY writer 失败：{e}"))))
+                .await;
+            let _ = child.kill();
+            return;
+        }
+    };
+    // master 只用于 resize（阻塞调用很短），writer / reader 分别给独立线程。
+    let master = Arc::new(StdMutex::new(pair.master));
+
+    let (in_tx, in_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let writer = Arc::new(StdMutex::new(writer));
+    let _ = std::thread::Builder::new()
+        .name("pusa-web-term-writer".into())
+        .spawn(move || {
+            while let Ok(bytes) = in_rx.recv() {
+                let Ok(mut w) = writer.lock() else { break };
+                if w.write_all(&bytes).is_err() {
+                    break;
+                }
+                let _ = w.flush();
+            }
+        });
+
+    let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+    let _ = std::thread::Builder::new()
+        .name("pusa-web-term-reader".into())
+        .spawn(move || {
+            let mut buf = [0u8; 4096];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if out_tx.send(buf[..n].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+    loop {
+        tokio::select! {
+            chunk = out_rx.recv() => match chunk {
+                Some(bytes) => {
+                    // 服务端 → 浏览器：原始 PTY 字节，xterm 自己按 UTF-8 解码。
+                    if sink.send(WsMessage::Binary(bytes)).await.is_err() {
+                        break;
+                    }
+                }
+                None => break,
+            },
+            msg = stream.next() => match msg {
+                Some(Ok(WsMessage::Text(text))) => {
+                    let Ok(parsed) = serde_json::from_str::<TerminalClientMsg>(&text) else {
+                        continue;
+                    };
+                    match parsed.kind.as_str() {
+                        "input" => {
+                            let _ = in_tx.send(parsed.data.into_bytes());
+                        }
+                        "resize" => {
+                            if parsed.cols > 1 && parsed.rows > 1 {
+                                if let Ok(m) = master.lock() {
+                                    let _ = m.resize(PtySize {
+                                        rows: parsed.rows,
+                                        cols: parsed.cols,
+                                        pixel_width: 0,
+                                        pixel_height: 0,
+                                    });
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                // 兼容直发原始字节的客户端。
+                Some(Ok(WsMessage::Binary(data))) => {
+                    let _ = in_tx.send(data);
+                }
+                Some(Ok(WsMessage::Close(_))) | None => break,
+                Some(Err(_)) => break,
+                _ => {}
+            }
+        }
+    }
+
+    let _ = child.kill();
+    drop(in_tx);
+    info!("terminal websocket closed");
 }
 
 #[cfg(test)]

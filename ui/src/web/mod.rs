@@ -43,3 +43,5 @@ pub mod password_field;
 pub mod prefs;
 #[cfg(feature = "web")]
 pub mod settings;
+#[cfg(feature = "web")]
+pub mod terminal;

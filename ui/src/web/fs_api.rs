@@ -129,6 +129,91 @@ pub async fn fs_delete(path: &str) -> Result<(), String> {
     }
 }
 
+/// 单条命中（行号 + 行内容 + 高亮区间，偏移是 UTF-8 字节）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FsSearchHitDto {
+    pub line_no: u32,
+    pub line: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// 单个文件的所有命中。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FsSearchFileDto {
+    pub path: String,
+    pub rel: String,
+    pub hits: Vec<FsSearchHitDto>,
+}
+
+/// 内容搜索结果；`error` 非空表示服务端给出的提示（如缺 rg）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FsSearchResultDto {
+    pub files: Vec<FsSearchFileDto>,
+    pub match_count: usize,
+    pub truncated: bool,
+    pub error: Option<String>,
+}
+
+/// GET `/v1/fs/search`：服务端在 jail 内搜索文件内容（需要 Read 权限）。
+pub async fn fs_search(
+    root: &str,
+    query: &str,
+    case_sensitive: bool,
+    whole_word: bool,
+    regex: bool,
+    include: &str,
+    exclude: &str,
+) -> Result<FsSearchResultDto, String> {
+    let url = format!(
+        "/v1/fs/search?path={}&q={}&case={}&whole={}&regex={}&include={}&exclude={}",
+        url_encode(root),
+        url_encode(query),
+        case_sensitive,
+        whole_word,
+        regex,
+        url_encode(include),
+        url_encode(exclude),
+    );
+    let resp = api_get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("无法连接服务器：{e}"))?;
+    if !resp.ok() {
+        return Err(http_err(resp).await);
+    }
+    let body: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("解析响应失败：{e}"))?;
+    let mut files = Vec::new();
+    for f in body["files"].as_array().cloned().unwrap_or_default() {
+        let hits = f["hits"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|h| FsSearchHitDto {
+                line_no: h["line_no"].as_u64().unwrap_or(0) as u32,
+                line: h["line"].as_str().unwrap_or("").to_string(),
+                start: h["start"].as_u64().unwrap_or(0) as usize,
+                end: h["end"].as_u64().unwrap_or(0) as usize,
+            })
+            .collect();
+        files.push(FsSearchFileDto {
+            path: f["path"].as_str().unwrap_or("").to_string(),
+            rel: f["rel"].as_str().unwrap_or("").to_string(),
+            hits,
+        });
+    }
+    Ok(FsSearchResultDto {
+        files,
+        match_count: body["match_count"].as_u64().unwrap_or(0) as usize,
+        truncated: body["truncated"].as_bool().unwrap_or(false),
+        error: body["error"].as_str().map(|s| s.to_string()),
+    })
+}
+
 /// GET `/v1/fs/root`：读取当前工作区根目录。
 pub async fn fs_get_root() -> Result<String, String> {
     let resp = api_get("/v1/fs/root")

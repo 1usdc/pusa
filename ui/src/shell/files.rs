@@ -17,8 +17,10 @@ use crate::icons::AiOutlineVerticalAlignBottom;
 
 // rsx 字符串插值只支持简单标识符，拼接类名时需先 `use` 进来。
 use crate::shell::style::{
-    AUDIO_CARD, AUDIO_EL, AUDIO_ERROR, AUDIO_META, AUDIO_PANE, AUDIO_PLAY, AUDIO_STAGE,
-    AUDIO_TITLE, AUDIO_TRACK, AUDIO_TRACK_FILL, CTX_BACKDROP, CTX_ITEM, CTX_ITEM_DANGER, CTX_MENU,
+    API_MODAL, API_MODAL_ACTIONS, API_MODAL_BACKDROP, API_MODAL_CANCEL, API_MODAL_DANGER,
+    API_MODAL_DESC, API_MODAL_TITLE, AUDIO_CARD, AUDIO_EL, AUDIO_ERROR, AUDIO_META, AUDIO_PANE,
+    AUDIO_PLAY, AUDIO_STAGE, AUDIO_TITLE, AUDIO_TRACK, AUDIO_TRACK_FILL, CTX_BACKDROP, CTX_ITEM,
+    CTX_ITEM_DANGER, CTX_MENU,
     DIFF, DIFF_HEADER, DIFF_HEADING, DIFF_INLINE, DIFF_INLINE_BODY, DIFF_LINE, DIFF_LN, DIFF_MARK,
     DIFF_OPEN_BTN, DIFF_PATH, DIFF_STATS, DIFF_STAT_ADD, DIFF_STAT_DEL, DIFF_SUBTITLE, DIFF_TEXT,
     DIFF_TITLE, EDITOR, EDITOR_ACTIONS, EDITOR_CODE, EDITOR_DIRTY, EDITOR_ERROR, EDITOR_FIND_MARKS,
@@ -72,11 +74,35 @@ pub fn fs_workspace_root() -> String {
 }
 
 #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-pub fn fs_workspace_root() -> String {
+mod web_root {
     use std::sync::{Mutex, OnceLock};
+
     static ROOT: OnceLock<Mutex<String>> = OnceLock::new();
-    let mutex = ROOT.get_or_init(|| Mutex::new(String::from("/")));
-    mutex.lock().unwrap().clone()
+
+    fn slot() -> &'static Mutex<String> {
+        ROOT.get_or_init(|| Mutex::new(String::from("/")))
+    }
+
+    pub fn get() -> String {
+        slot().lock().map(|g| g.clone()).unwrap_or_else(|_| "/".into())
+    }
+
+    pub fn set(root: &str) {
+        if let Ok(mut g) = slot().lock() {
+            *g = root.to_string();
+        }
+    }
+}
+
+#[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+pub fn fs_workspace_root() -> String {
+    web_root::get()
+}
+
+/// Web 端：探测到服务端 `PUSA_FS_ROOT` 后同步到本地，文件栏 / 搜索都以它为根。
+#[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+pub fn fs_sync_workspace_root(root: &str) {
+    web_root::set(root);
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
@@ -252,25 +278,6 @@ pub fn fs_confirm_replace_all(
     false
 }
 
-#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-pub fn fs_confirm_delete(path: &str) -> bool {
-    crate::desktop::files::confirm_delete(Path::new(path))
-}
-
-#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-pub fn fs_confirm_delete_many(paths: &[String]) -> bool {
-    match paths.len() {
-        0 => false,
-        1 => fs_confirm_delete(&paths[0]),
-        n => crate::desktop::files::confirm_delete_many(n),
-    }
-}
-
-#[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-pub fn fs_confirm_delete_many(_paths: &[String]) -> bool {
-    false
-}
-
 /// 多选删除时去掉已被父路径覆盖的子项，并按深度从深到浅排序。
 fn fs_order_delete_paths(paths: &[String]) -> Vec<String> {
     let mut out: Vec<String> = paths
@@ -288,6 +295,63 @@ fn fs_order_delete_paths(paths: &[String]) -> Vec<String> {
         .collect();
     out.sort_by_key(|p| std::cmp::Reverse(Path::new(p).components().count()));
     out
+}
+
+/// 确认弹窗通过后执行删除：由深到浅逐个删，刷新父目录缓存并收敛选中态。
+async fn fs_delete_paths(
+    paths: Vec<String>,
+    root: String,
+    mut expanded: Signal<HashSet<String>>,
+    mut selected_paths: Signal<HashSet<String>>,
+    mut selected_path: Signal<Option<String>>,
+    mut children_cache: Signal<HashMap<String, Result<Vec<FsEntryDto>, String>>>,
+    toast: super::toast::ToastCtx,
+) {
+    let mut parents = HashSet::<String>::new();
+    let mut err: Option<String> = None;
+    for path in &paths {
+        match fs_delete(path).await {
+            Ok(()) => {
+                if let Some(parent) = Path::new(path).parent() {
+                    parents.insert(parent.to_string_lossy().into_owned());
+                } else {
+                    parents.insert(root.clone());
+                }
+                expanded.with_mut(|set| {
+                    set.remove(path);
+                });
+                selected_paths.with_mut(|set| {
+                    set.remove(path);
+                });
+                if selected_path().as_deref() == Some(path.as_str()) {
+                    selected_path.set(None);
+                }
+            }
+            Err(e) => {
+                err = Some(e);
+                break;
+            }
+        }
+    }
+    let mut cache = children_cache();
+    for parent in &parents {
+        fs_cache_reload(&mut cache, parent).await;
+    }
+    if parents.is_empty() {
+        fs_cache_reload(&mut cache, &root).await;
+    }
+    children_cache.set(cache);
+    if selected_paths().is_empty() {
+        selected_path.set(None);
+    } else if selected_path()
+        .as_ref()
+        .is_none_or(|p| !selected_paths().contains(p))
+    {
+        selected_path.set(selected_paths().iter().next().cloned());
+    }
+    if let Some(e) = err {
+        toast.error(e);
+    }
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
@@ -829,10 +893,7 @@ pub async fn fs_set_workspace_root(path: &str) -> Result<String, String> {
 pub async fn fs_set_workspace_root(path: &str) -> Result<String, String> {
     let new_root = crate::web::fs_api::fs_set_root(path).await?;
     // 同步更新缓存（fs_workspace_root 是 sync 读的）
-    use std::sync::{Mutex, OnceLock};
-    static ROOT: OnceLock<Mutex<String>> = OnceLock::new();
-    let mutex = ROOT.get_or_init(|| Mutex::new(String::from("/")));
-    *mutex.lock().unwrap() = new_root.clone();
+    web_root::set(&new_root);
     Ok(new_root)
 }
 
@@ -1527,6 +1588,16 @@ pub fn SidebarFileExplorer(
 
     let toast = super::toast::use_toast();
 
+    // Web：可用性来自 `FsEnabledCtx`（探针结果），原生恒为真。
+    // 必须在挂载效应之前读取，作为 effect 的响应式依赖。
+    #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+    let fs_enabled_signal = use_context::<crate::shell::FsEnabledCtx>();
+    #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+    let fs_enabled_now = fs_enabled_signal.0();
+
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    let fs_enabled_now = fs_available();
+
     let mut ctx_menu = use_signal(|| None::<FsCtxMenu>);
     let mut file_clipboard = use_signal(|| None::<FsFileClipboard>);
     let mut renaming_path = use_signal(|| None::<String>);
@@ -1535,6 +1606,8 @@ pub fn SidebarFileExplorer(
     let rename_focus_tick = use_signal(|| 0u64);
     // Shift 范围多选；`selected_path` 为主选中 / 锚点。
     let mut selected_paths = use_signal(HashSet::<String>::new);
+    // 待确认删除的路径：走应用内自定义确认弹窗，不再使用系统对话框。
+    let mut delete_confirm = use_signal(|| None::<Vec<String>>);
 
     // 外部改主选中（打开文件、chip 激活等）时，若新路径不在多选集合内则收敛为单选。
     use_effect(move || match selected_path() {
@@ -1559,7 +1632,12 @@ pub fn SidebarFileExplorer(
     use_effect({
         let root = root_path.clone();
         move || {
-            if !fs_available() || root.is_empty() {
+            // 把可用性信号读进 effect：探针通过后自动补一次根目录加载。
+            #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+            let enabled = fs_enabled_signal.0();
+            #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+            let enabled = fs_available();
+            if !enabled || root.is_empty() {
                 return;
             }
             // Web 端：异步从 /v1/fs/list 拉取，结果写回 Signal
@@ -1644,21 +1722,13 @@ pub fn SidebarFileExplorer(
     }
 
     // Web 端：探测结果由全局 Signal 控制，变化时自动 rerender
-    #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-    let fs_enabled_signal = use_context::<crate::shell::FsEnabledCtx>();
-    #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
-    let fs_enabled_now = fs_enabled_signal.0();
-
-    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-    let fs_enabled_now = fs_available();
-
     if !fs_enabled_now {
         return rsx! {
             div { class: crate::shell::style::FILES_PANEL,
                 div { class: crate::shell::style::FILES_UNAVAILABLE,
-                    p { "Web 端无法浏览本机文件。" }
+                    p { "当前账号没有文件读取权限。" }
                     p { class: crate::shell::style::FILES_UNAVAILABLE_HINT,
-                        "请使用桌面应用打开工作区文件树。"
+                        "请联系管理员在「用户管理」中授予读取权限。"
                     }
                 }
             }
@@ -2696,78 +2766,81 @@ pub fn SidebarFileExplorer(
                                 role: "menuitem",
                                 onclick: {
                                     let targets = delete_targets.clone();
-                                    let root = root.clone();
-                                    let mut expanded_del = expanded.clone();
-                                    let mut selected_paths_del = selected_paths.clone();
-                                    let mut selected_path_del = selected_path.clone();
-                                    let mut children_cache_del = children_cache.clone();
-                                    let toast_del = toast.clone();
                                     move |_| {
                                         ctx_menu.set(None);
                                         if targets.is_empty() {
                                             return;
                                         }
-                                        if !fs_confirm_delete_many(&targets) {
-                                            return;
-                                        }
-                                        let ordered = fs_order_delete_paths(&targets);
-                                        let root_for_spawn = root.clone();
-                                        spawn(async move {
-                                            let mut parents = HashSet::<String>::new();
-                                            let mut err: Option<String> = None;
-                                            for path in &ordered {
-                                                match fs_delete(path).await {
-                                                    Ok(()) => {
-                                                        if let Some(parent) = Path::new(path).parent() {
-                                                            parents.insert(
-                                                                parent.to_string_lossy().into_owned(),
-                                                            );
-                                                        } else {
-                                                            parents.insert(root_for_spawn.clone());
-                                                        }
-                                                        expanded_del.with_mut(|set| {
-                                                            set.remove(path);
-                                                        });
-                                                        selected_paths_del.with_mut(|set| {
-                                                            set.remove(path);
-                                                        });
-                                                        if selected_path_del().as_deref()
-                                                            == Some(path.as_str())
-                                                        {
-                                                            selected_path_del.set(None);
-                                                        }
-                                                    }
-                                                    Err(e) => {
-                                                        err = Some(e);
-                                                        break;
-                                                    }
-                                                }
-                                            }
-                                            let mut cache = children_cache_del();
-                                            for parent in &parents {
-                                                fs_cache_reload(&mut cache, parent).await;
-                                            }
-                                            if parents.is_empty() {
-                                                fs_cache_reload(&mut cache, &root_for_spawn).await;
-                                            }
-                                            children_cache_del.set(cache);
-                                            if selected_paths_del().is_empty() {
-                                                selected_path_del.set(None);
-                                            } else if selected_path_del()
-                                                .as_ref()
-                                                .is_none_or(|p| !selected_paths_del().contains(p))
-                                            {
-                                                selected_path_del.set(
-                                                    selected_paths_del().iter().next().cloned(),
-                                                );
-                                            }
-                                            if let Some(e) = err {
-                                                toast_del.error(e);
-                                            }
-                                        });
+                                        // 交给应用内确认弹窗，确认后再真正删除。
+                                        delete_confirm.set(Some(fs_order_delete_paths(&targets)));
                                     }
                                 },
                                 "{delete_label}"
+                            }
+                        }
+                    }
+                }
+            }
+            // 删除确认：应用内弹窗，替代系统对话框。
+            if let Some(pending) = delete_confirm() {
+                {
+                    let count = pending.len();
+                    let desc = if count == 1 {
+                        let name = Path::new(&pending[0])
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| pending[0].clone());
+                        if entry_is_dir(&pending[0], &root_path, &children_cache()) {
+                            format!("确定删除文件夹「{name}」及其全部内容？此操作不可撤销。")
+                        } else {
+                            format!("确定删除「{name}」？此操作不可撤销。")
+                        }
+                    } else {
+                        format!("确定删除选中的 {count} 项？此操作不可撤销。")
+                    };
+                    let targets = pending.clone();
+                    let root_for_del = root_path.clone();
+                    rsx! {
+                        div {
+                            class: "{API_MODAL_BACKDROP} z-[1300]!",
+                            onclick: move |_| delete_confirm.set(None),
+                            div {
+                                class: API_MODAL,
+                                role: "dialog",
+                                "aria-modal": "true",
+                                onclick: move |evt| evt.stop_propagation(),
+                                h2 { class: API_MODAL_TITLE, "删除" }
+                                p { class: API_MODAL_DESC, "{desc}" }
+                                div { class: API_MODAL_ACTIONS,
+                                    button {
+                                        r#type: "button",
+                                        class: API_MODAL_CANCEL,
+                                        onclick: move |_| delete_confirm.set(None),
+                                        "取消"
+                                    }
+                                    button {
+                                        r#type: "button",
+                                        class: API_MODAL_DANGER,
+                                        onclick: move |_| {
+                                            delete_confirm.set(None);
+                                            let targets = targets.clone();
+                                            let root_del = root_for_del.clone();
+                                            spawn(async move {
+                                                fs_delete_paths(
+                                                    targets,
+                                                    root_del,
+                                                    expanded,
+                                                    selected_paths,
+                                                    selected_path,
+                                                    children_cache,
+                                                    toast,
+                                                )
+                                                .await;
+                                            });
+                                        },
+                                        "删除"
+                                    }
+                                }
                             }
                         }
                     }

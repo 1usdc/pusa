@@ -17,6 +17,8 @@ pub(crate) mod syntax;
 mod textmate;
 pub mod theme;
 pub mod toast;
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+pub(crate) mod xterm_bridge;
 
 pub use theme::FontSize;
 

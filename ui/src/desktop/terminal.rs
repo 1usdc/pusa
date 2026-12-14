@@ -132,6 +132,10 @@ impl TerminalSession {
     }
 
     fn start_pty(&self, active_id: Signal<Option<u64>>, rows: u16, cols: u16) {
+        // 「Agent」会话只镜像 Agent 命令的输出，不挂交互式 shell。
+        if (self.name)() == AGENT_SESSION_NAME {
+            return;
+        }
         if self.pty.peek().is_some() || self.err_msg.peek().is_some() {
             return;
         }
@@ -227,9 +231,26 @@ fn default_shell() -> String {
 fn shell_initial_cwd() -> Option<std::path::PathBuf> {
     let root = crate::desktop::files::workspace_root();
     if root.is_dir() {
-        return Some(root);
+        return Some(normalize_cwd(&root));
     }
     std::env::current_dir().ok()
+}
+
+/// Windows 的 `canonicalize` 会产出 `\\?\C:\...` 形式的 verbatim 路径。
+/// 直接把它当 cmd.exe 的当前目录时，cmd 会视作 UNC 路径（"CMD does not support
+/// UNC paths as current directories"）然后回退到 `C:\Windows`；这里先还原成普通路径。
+fn normalize_cwd(path: &std::path::Path) -> std::path::PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return std::path::PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            return std::path::PathBuf::from(rest.to_string());
+        }
+    }
+    path.to_path_buf()
 }
 
 /// 追加原始 PTY 字节；只按字节上限做有界裁剪（对齐行首）。
@@ -929,6 +950,74 @@ pub fn DesktopTerminal(
     let mut selection_lines = use_signal(|| None::<(u32, u32)>);
     let mut xterm_size = use_signal(|| None::<(u16, u16)>);
 
+    // Agent 命令输出镜像：轮询全局日志，把新增字节喂给「Agent」会话。
+    // 用轮询而不是事件订阅，面板晚挂载（命令先跑起来）时也能补齐全部历史输出。
+    use_hook(move || {
+        spawn(async move {
+            let mut seen_serial = 0u64;
+            let mut seen_len = 0usize;
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                let (serial, len) = agent_log_stat();
+                if serial == 0 {
+                    continue;
+                }
+                if serial != seen_serial {
+                    seen_serial = serial;
+                    seen_len = 0;
+                    let id = ensure_named_session(
+                        sessions,
+                        active_id,
+                        next_id,
+                        AGENT_SESSION_NAME,
+                    );
+                    sessions.with_mut(|list| {
+                        if let Some(pos) = list.iter().position(|s| s.id == id) {
+                            list[pos].scrollback.set(Vec::new());
+                        }
+                    });
+                    // 只在 Agent 会话是当前会话时清屏，别把用户正在看的终端擦掉。
+                    if active_id() == Some(id) {
+                        xterm_reset(&[]);
+                    }
+                    // 等切换会话的 effect 跑完再灌内容，避免被随后的 reset 擦掉。
+                    continue;
+                }
+                if len == seen_len {
+                    continue;
+                }
+                // 日志超上限裁掉前缀后长度会变小，丢掉的就丢掉。
+                if len < seen_len {
+                    seen_len = len;
+                    continue;
+                }
+                let chunk = agent_log_bytes_from(seen_len);
+                if chunk.is_empty() {
+                    continue;
+                }
+                seen_len += chunk.len();
+                let id = sessions
+                    .read()
+                    .iter()
+                    .find(|s| (s.name)() == AGENT_SESSION_NAME)
+                    .map(|s| s.id);
+                let Some(id) = id else {
+                    continue;
+                };
+                sessions.with_mut(|list| {
+                    if let Some(pos) = list.iter().position(|s| s.id == id) {
+                        list[pos]
+                            .scrollback
+                            .with_mut(|buf| append_pty_scrollback(buf, &chunk));
+                    }
+                });
+                if active_id() == Some(id) {
+                    xterm_write_bytes(&chunk);
+                }
+            }
+        });
+    });
+
     // 把当前会话尾部镜像到全局，供 chat 层随请求附带终端快照。
     // 面板卸载时清空，避免请求带上过期终端的残留内容。
     use_drop(|| {
@@ -1113,8 +1202,10 @@ pub fn DesktopTerminal(
         };
         let mut line = String::new();
         if let Some(cwd) = req.cwd.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            // 同样要去掉 `\\?\` 前缀，否则 cmd 的 `cd` 会落到错误目录。
+            let cwd = normalize_cwd(std::path::Path::new(cwd));
             line.push_str("cd ");
-            line.push_str(&shell_quote(cwd));
+            line.push_str(&shell_quote(&cwd.to_string_lossy()));
             line.push_str(" && ");
         }
         line.push_str(&crate::desktop::plugins::unwrap_shell_c_command(
@@ -1386,9 +1477,300 @@ fn tail_bytes(buf: &[u8], max_bytes: usize) -> String {
     String::from_utf8_lossy(&buf[start..]).into_owned()
 }
 
+// ---------- Agent 命令在集成终端里执行 ----------
+
+/// Agent 专用会话名（会话 rail 上显示，不挂交互式 shell）。
+const AGENT_SESSION_NAME: &str = "Agent";
+/// Agent 命令输出回传模型的上限（字符）。
+const AGENT_CAPTURE_MAX_CHARS: usize = 60_000;
+/// Windows 临时 .cmd 脚本序号（文件名去重）。
+static AGENT_CMD_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// 当前 / 最近一次 Agent 终端命令的输出镜像。
+#[derive(Default)]
+struct AgentTerminalLog {
+    /// 每条命令自增；面板据此判断要清空并重建 Agent 会话。
+    serial: u64,
+    running: bool,
+    bytes: Vec<u8>,
+}
+
+fn agent_terminal_log() -> &'static Mutex<AgentTerminalLog> {
+    static LOG: OnceLock<Mutex<AgentTerminalLog>> = OnceLock::new();
+    LOG.get_or_init(|| Mutex::new(AgentTerminalLog::default()))
+}
+
+fn agent_log_begin(command: &str) {
+    let Ok(mut g) = agent_terminal_log().lock() else {
+        return;
+    };
+    g.serial = g.serial.wrapping_add(1);
+    g.running = true;
+    g.bytes.clear();
+    let header = format!(
+        "\r\n\x1b[90m[Agent]\x1b[0m \x1b[36m{}\x1b[0m\r\n",
+        command.replace('\n', "\r\n")
+    );
+    g.bytes.extend_from_slice(header.as_bytes());
+}
+
+fn agent_log_append(chunk: &[u8]) {
+    if let Ok(mut g) = agent_terminal_log().lock() {
+        append_pty_scrollback(&mut g.bytes, chunk);
+    }
+}
+
+fn agent_log_end(exit_code: i32) {
+    if let Ok(mut g) = agent_terminal_log().lock() {
+        g.running = false;
+        let tail = format!("\r\n\x1b[90m[exit {exit_code}]\x1b[0m\r\n");
+        append_pty_scrollback(&mut g.bytes, tail.as_bytes());
+    }
+}
+
+/// 读取 `(serial, 当前字节长度)`，供面板轮询判断是否有新输出。
+fn agent_log_stat() -> (u64, usize) {
+    agent_terminal_log()
+        .lock()
+        .map(|g| (g.serial, g.bytes.len()))
+        .unwrap_or((0, 0))
+}
+
+fn agent_log_bytes_from(offset: usize) -> Vec<u8> {
+    match agent_terminal_log().lock() {
+        Ok(g) if offset < g.bytes.len() => g.bytes[offset..].to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+/// core 请求在集成终端执行一条命令：实时镜像到「Agent」会话，结束后回传结果。
+///
+/// 用独立 PTY 跑命令（而不是写进用户正在输入的 shell），这样能准确拿到退出码，
+/// 也不会把用户敲了一半的命令行搅乱；输出仍显示在终端面板里。
+pub fn exec_in_terminal(id: i64, command: String, cwd: String, timeout_sec: u64) {
+    agent_log_begin(&command);
+    // 这个函数可能从 core 的事件泵线程被调用（不是 Dioxus 运行时上下文），
+    // 所以只做纯 tokio 任务，不碰 Dioxus 的 spawn / eval；面板靠轮询全局日志显示。
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        shared::terminal_result(
+            id,
+            -1,
+            "错误: 没有可用的异步运行时，无法在集成终端执行命令。",
+        );
+        return;
+    };
+    handle.spawn(async move {
+        let run_cmd = command.clone();
+        let run_cwd = cwd.clone();
+        let outcome = tokio::task::spawn_blocking(move || {
+            run_command_in_pty(&run_cwd, &run_cmd, timeout_sec)
+        })
+        .await;
+        let (exit_code, output) = match outcome {
+            Ok(Ok(v)) => v,
+            Ok(Err(e)) => (-1, format!("错误: {e}")),
+            Err(e) => (-1, format!("错误: 终端执行任务失败: {e}")),
+        };
+        agent_log_end(exit_code);
+        shared::terminal_result(id, exit_code, &output);
+    });
+}
+
+/// 在独立 PTY 里跑一条命令：输出实时写入 Agent 镜像，返回 `(exit_code, 去 ANSI 的文本)`。
+fn run_command_in_pty(
+    cwd: &str,
+    command: &str,
+    timeout_sec: u64,
+) -> Result<(i32, String), String> {
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows: 40,
+            cols: 200,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|e| format!("打开 PTY 失败：{e}"))?;
+
+    let (mut cmd, script) = agent_shell_command(command);
+    let dir = if cwd.trim().is_empty() {
+        shell_initial_cwd()
+    } else {
+        let path = normalize_cwd(std::path::Path::new(cwd.trim()));
+        if path.is_dir() {
+            Some(path)
+        } else {
+            shell_initial_cwd()
+        }
+    };
+    if let Some(dir) = dir {
+        cmd.cwd(dir);
+    }
+
+    let mut child = pair
+        .slave
+        .spawn_command(cmd)
+        .map_err(|e| format!("启动命令失败：{e}"))?;
+    let mut reader = pair
+        .master
+        .try_clone_reader()
+        .map_err(|e| format!("克隆 PTY reader 失败：{e}"))?;
+    // 关掉 stdin 并释放 slave，让命令退出后 reader 立刻看到 EOF。
+    drop(pair.master.take_writer().ok());
+    drop(pair.slave);
+    let _master = pair.master;
+
+    let capture = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let capture_for_thread = Arc::clone(&capture);
+    thread::Builder::new()
+        .name("ac-agent-pty".into())
+        .spawn(move || {
+            let mut buf = [0u8; 4096];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let chunk = &buf[..n];
+                        if let Ok(mut g) = capture_for_thread.lock() {
+                            g.extend_from_slice(chunk);
+                        }
+                        agent_log_append(chunk);
+                    }
+                    Err(_) => break,
+                }
+            }
+        })
+        .map_err(|e| format!("启动终端读线程失败：{e}"))?;
+
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(timeout_sec.clamp(1, 600));
+    let mut timed_out = false;
+    let mut exit_code = -1;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                exit_code = status.exit_code() as i32;
+                break;
+            }
+            Ok(None) => {}
+            Err(_) => break,
+        }
+        if std::time::Instant::now() >= deadline {
+            timed_out = true;
+            let _ = child.kill();
+            let _ = child.wait();
+            break;
+        }
+        thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // 等 reader 把管道里剩余的输出读完。
+    thread::sleep(std::time::Duration::from_millis(150));
+
+    let raw = capture.lock().map(|g| g.clone()).unwrap_or_default();
+    if let Some(path) = script {
+        let _ = std::fs::remove_file(path);
+    }
+    let mut text = strip_ansi_text(&raw);
+    if text.chars().count() > AGENT_CAPTURE_MAX_CHARS {
+        let skip = text.chars().count() - AGENT_CAPTURE_MAX_CHARS;
+        text = text.chars().skip(skip).collect();
+    }
+    if timed_out {
+        return Ok((
+            -1,
+            format!("错误: 命令超时（{timeout_sec} 秒），已在终端中终止。\n{text}"),
+        ));
+    }
+    Ok((exit_code, text))
+}
+
+/// Agent 命令用的 shell：与集成终端一致（Windows 用 COMSPEC，POSIX 用 $SHELL）。
+///
+/// Windows 上把命令写进临时 `.cmd` 再执行：CreateProcess 的参数转义规则（反斜杠转义）
+/// 与 cmd.exe 的引号规则不一致，直接传 `git commit -m "..."` 这类命令会被弄坏。
+fn agent_shell_command(command: &str) -> (CommandBuilder, Option<std::path::PathBuf>) {
+    if cfg!(windows) {
+        let shell = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string());
+        let mut cmd = CommandBuilder::new(shell);
+        // /D 关闭 AutoRun（避免注入用户初始化命令），/S 简化引号处理，/C 执行后退出。
+        cmd.arg("/D");
+        cmd.arg("/S");
+        cmd.arg("/C");
+        let seq = AGENT_CMD_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "pusa-agent-{}-{seq}.cmd",
+            std::process::id()
+        ));
+        let body = format!("@echo off\r\n{command}\r\n");
+        if std::fs::write(&path, body).is_ok() {
+            cmd.arg(&path);
+            return (cmd, Some(path));
+        }
+        // 落盘失败就退回直接执行（带引号的参数可能不完美，但命令能跑）。
+        cmd.arg(command);
+        (cmd, None)
+    } else {
+        let mut cmd = CommandBuilder::new(default_shell());
+        cmd.arg("-lc");
+        cmd.arg(command);
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        cmd.env("PATH", shared::tools::file::enriched_path());
+        (cmd, None)
+    }
+}
+
+/// 去掉 ANSI 控制序列与 `\r`，得到回灌模型的纯文本（保留 `\n`）。
+fn strip_ansi_text(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            match chars.next() {
+                // CSI：直到终止字节（@..~）。
+                Some('[') => {
+                    for c2 in chars.by_ref() {
+                        if ('@'..='~').contains(&c2) {
+                            break;
+                        }
+                    }
+                }
+                // OSC：直到 BEL 或 ESC \。
+                Some(']') => {
+                    while let Some(c2) = chars.next() {
+                        if c2 == '\x07' {
+                            break;
+                        }
+                        if c2 == '\x1b' {
+                            let _ = chars.next();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        if c == '\r' {
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{append_pty_scrollback, tail_bytes, MAX_SCROLLBACK_BYTES};
+    use super::{
+        append_pty_scrollback, strip_ansi_text, tail_bytes, MAX_SCROLLBACK_BYTES,
+    };
+
+    #[test]
+    fn strip_ansi_drops_color_and_cr() {
+        let raw = b"\x1b[32mok\x1b[0m\r\nplain\r\n";
+        assert_eq!(strip_ansi_text(raw), "ok\nplain\n");
+    }
 
     #[test]
     fn tail_bytes_aligns_to_line_start() {

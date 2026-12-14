@@ -26,7 +26,6 @@ const MAX_FILES_SCANNED: usize = 8_000;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 const MAX_LINE_CHARS: usize = 240;
 /// 结果自动展开的文件数，其余默认折叠。
-#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 const AUTO_EXPAND_FILES: usize = 5;
 /// 文件数超过该值时启用虚拟滚动，只渲染可见区域。
 const VIRTUAL_MIN_FILES: usize = 50;
@@ -152,9 +151,9 @@ pub fn SidebarSearchPanel(
         return rsx! {
             div { class: crate::shell::style::SEARCH_PANEL,
                 div { class: crate::shell::style::FILES_UNAVAILABLE,
-                    p { "Web 端无法搜索本机文件" }
+                    p { "当前账号没有文件读取权限。" }
                     p { class: crate::shell::style::FILES_UNAVAILABLE_HINT,
-                        "请使用桌面应用打开工作区并搜索文件内容。"
+                        "请联系管理员授予读取权限后再搜索文件内容。"
                     }
                 }
             }
@@ -804,7 +803,6 @@ pub fn SidebarSearchPanel(
 }
 
 /// 流式追加结果时，自动展开前 N 个文件；用户手动折叠过的不动。
-#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 fn auto_expand_first(files: &[SearchFileHits], mut expanded: Signal<ExpandState>) {
     let mut state = expanded();
     let mut changed = false;
@@ -952,7 +950,73 @@ fn kick_search(
             }
         });
     }
-    #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    {
+        // Web：服务端在 jail 内跑搜索，一次返回全量结果（无流式增量）。
+        loading.set(true);
+        spawn(async move {
+            if delay_ms > 0 {
+                gloo_timers::future::TimeoutFuture::new(delay_ms as u32).await;
+            }
+            if epoch() != this_epoch {
+                return;
+            }
+            let res = crate::web::fs_api::fs_search(
+                &req.root,
+                &req.query,
+                req.case_sensitive,
+                req.whole_word,
+                req.regex,
+                &req.include,
+                &req.exclude,
+            )
+            .await;
+            if epoch() != this_epoch {
+                return;
+            }
+            match res {
+                Ok(r) => {
+                    let out = SearchOutcome {
+                        files: r
+                            .files
+                            .into_iter()
+                            .map(|f| SearchFileHits {
+                                path: f.path,
+                                rel: f.rel,
+                                hits: f
+                                    .hits
+                                    .into_iter()
+                                    .map(|h| SearchHit {
+                                        line_no: h.line_no,
+                                        line: h.line,
+                                        start: h.start,
+                                        end: h.end,
+                                    })
+                                    .collect(),
+                            })
+                            .collect(),
+                        match_count: r.match_count,
+                        truncated: r.truncated,
+                        error: r.error,
+                    };
+                    expanded.set(ExpandState::default());
+                    auto_expand_first(&out.files, expanded);
+                    outcome.set(out);
+                }
+                Err(e) => {
+                    outcome.set(SearchOutcome {
+                        error: Some(e),
+                        ..SearchOutcome::default()
+                    });
+                }
+            }
+            loading.set(false);
+        });
+    }
+    #[cfg(not(any(
+        all(feature = "native", not(target_arch = "wasm32")),
+        all(target_arch = "wasm32", feature = "web")
+    )))]
     {
         let _ = (delay_ms, req, this_epoch, loading, outcome, expanded, epoch);
     }
@@ -1011,7 +1075,7 @@ async fn run_replace_all(
     _preserve_case: bool,
     _writable: Vec<String>,
 ) -> Result<ReplaceDone, String> {
-    Err("Web 端无法搜索本机文件".into())
+    Err("Web 端暂不支持批量替换，请逐个打开文件修改。".into())
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]

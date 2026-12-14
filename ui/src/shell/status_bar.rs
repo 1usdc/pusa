@@ -1,7 +1,7 @@
 //! 窗口底部状态栏：版本号 + 更新状态；左侧项目名（最近项目弹窗）与分支名（分支切换弹窗）；中间显示当前文件路径。
 
 use dioxus::prelude::*;
-use dioxus_free_icons::icons::ld_icons::{LdGitBranch, LdTrash2};
+use dioxus_free_icons::icons::ld_icons::{LdCopy, LdGitBranch, LdTrash2};
 use dioxus_free_icons::Icon;
 
 use crate::icons::{GoFileDirectory, RiBearSmileLine};
@@ -92,6 +92,19 @@ fn open_external_url(url: &str) {
     {
         let _ = url;
     }
+}
+
+/// Windows 的 `canonicalize` 会返回 `\\?\C:\...` 这类 verbatim 路径，
+/// 直接显示会在路径前多出一串 `\\?\`（看起来像乱码）。这里还原成用户可读路径。
+fn display_path(path: &str) -> String {
+    let trimmed = path.trim();
+    if let Some(rest) = trimmed.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    if let Some(rest) = trimmed.strip_prefix(r"\\?\") {
+        return rest.to_string();
+    }
+    trimmed.to_string()
 }
 
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
@@ -638,12 +651,36 @@ pub fn StatusBar(
                     }
                 }
             }
-            div { class: "flex items-center justify-center justify-self-center min-w-0 max-w-full overflow-hidden",
+            div { class: "flex items-center justify-center justify-self-center min-w-0 max-w-full gap-[0.28rem] overflow-hidden",
                 if let Some(path) = file_path.as_ref() {
-                    span {
-                        class: "block max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-center text-secondary-3 font-medium",
-                        title: "{path}",
-                        "{path}"
+                    {
+                        let shown = display_path(path);
+                        rsx! {
+                            span {
+                                class: "block min-w-0 max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-center text-secondary-3 font-medium",
+                                title: "{shown}",
+                                "{shown}"
+                            }
+                            button {
+                                r#type: "button",
+                                class: "shrink-0 inline-flex items-center justify-center h-[0.95rem] w-[0.95rem] border-0 rounded-[0.28rem] bg-transparent text-secondary-3 cursor-pointer hover:text-secondary-1 hover:bg-primary-3",
+                                title: "复制路径",
+                                aria_label: "复制路径",
+                                onclick: {
+                                    let text = shown.clone();
+                                    move |_| {
+                                        super::console::copy_text_to_clipboard(text.clone());
+                                        toast.success("已复制路径");
+                                    }
+                                },
+                                Icon {
+                                    icon: LdCopy,
+                                    width: 12,
+                                    height: 12,
+                                    fill: "currentColor",
+                                }
+                            }
+                        }
                     }
                 }
             }

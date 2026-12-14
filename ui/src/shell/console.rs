@@ -112,9 +112,8 @@ use crate::shell::style::{
 // Web 专属标题栏/终端常量（native 版在 desktop/chrome.rs 与 desktop/terminal.rs）。
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 use crate::shell::style::{
-    API_MODAL_CANCEL, API_MODAL_SUBMIT, AUTH_LABEL, TERMINAL_PANEL, TERMINAL_TOOLBAR,
-    TERMINAL_TOOLBAR_ACTIONS, TERMINAL_TOOLBAR_BTN, TERMINAL_TOOLBAR_TITLE, TERMINAL_UNAVAILABLE,
-    TERMINAL_UNAVAILABLE_HINT, WEB_TITLEBAR, WEB_TITLEBAR_ACTIONS, WEB_TITLEBAR_ACTIONS_END,
+    API_MODAL_CANCEL, API_MODAL_SUBMIT, AUTH_LABEL, WEB_TITLEBAR, WEB_TITLEBAR_ACTIONS,
+    WEB_TITLEBAR_ACTIONS_END,
     WEB_TITLEBAR_BTN, WEB_TITLEBAR_ICON, WEB_TITLEBAR_PATH_ICON_LEFT, WEB_TITLEBAR_PATH_ICON_RIGHT,
     WEB_TITLEBAR_PATH_INPUT, WEB_TITLEBAR_PATH_WRAP, WEB_TITLEBAR_REVEAL,
     WEB_TITLEBAR_SWITCH_ICON_OUTSIDE, WEB_TITLEBAR_SWITCH_WRAP, WEB_TITLEBAR_TOP,
@@ -2326,7 +2325,6 @@ enum ConsoleResizeKind {
     Sidebar,
     Chat,
     ChatHistory,
-    #[cfg(not(target_arch = "wasm32"))]
     Terminal,
 }
 
@@ -3434,6 +3432,8 @@ fn apply_chat_sse_event(
         SseEvent::Heartbeat => {}
         // 子任务进度不进消息气泡，统一由输入框上方的面板消费。
         SseEvent::SubtaskPlan { .. } | SseEvent::SubtaskUpdate { .. } => {}
+        // 终端委托在流回调里直接处理，不进消息列表。
+        SseEvent::TerminalExec { .. } => {}
         // 运行生命周期事件：取消/拒绝直接落成用户可见的提示，其余不进气泡。
         SseEvent::RunStarted { .. } => {}
         SseEvent::RunCancelled { reason, .. } => {
@@ -3467,7 +3467,7 @@ fn apply_chat_sse_event(
     }
 }
 
-fn copy_text_to_clipboard(text: String) {
+pub(super) fn copy_text_to_clipboard(text: String) {
     #[cfg(all(target_arch = "wasm32", feature = "web"))]
     {
         if let Some(window) = web_sys::window() {
@@ -3528,6 +3528,33 @@ fn build_agent_run_full_text(detail: &AgentRunDetailDto) -> String {
         out.push('\n');
     }
 
+    out
+}
+
+/// 把步骤时间线拼成可复制的纯文本（无最终正文时用于「复制」）。
+fn trace_plain_text(thinking: &UiAgentThinking) -> String {
+    let mut out = String::new();
+    for step in &thinking.steps {
+        let text = step.model_text.trim();
+        if !text.is_empty() {
+            if !out.is_empty() {
+                out.push_str("\n\n");
+            }
+            out.push_str(text);
+        }
+        for tool in &step.tools {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            let detail = tool
+                .summary
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(tool.args.trim());
+            out.push_str(&format!("[{}] {}", tool.name, detail));
+        }
+    }
     out
 }
 
@@ -4081,7 +4108,20 @@ pub fn Console(
             restore
         }
     });
-    let fs_root_path = use_signal(super::files::fs_workspace_root);
+    let mut fs_root_path = use_signal(super::files::fs_workspace_root);
+    // Web：文件浏览器可用后，root 才由探测结果写入（服务端 PUSA_FS_ROOT 可能不是 "/"）。
+    use_effect(move || {
+        let Some(enabled) = try_use_context::<super::FsEnabledCtx>() else {
+            return;
+        };
+        if !enabled.0() {
+            return;
+        }
+        let root = super::files::fs_workspace_root();
+        if !root.is_empty() && fs_root_path() != root {
+            fs_root_path.set(root);
+        }
+    });
     let fs_section_open = use_signal(|| true);
     let fs_expanded = use_signal({
         let expanded = restored_file_tree.expanded.clone();
@@ -4897,6 +4937,12 @@ pub fn Console(
         }
         chat_history_loaded_gate.set(true);
         spawn(async move {
+            // 上一进程（dx 热重载 / 异常退出）遗留的 run 不可能还活着：先回收，
+            // 否则会话租约未过期时首条消息会被拒（conversation_busy）。
+            #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+            {
+                let _ = crate::desktop::agent::recover_orphan_runs_once().await;
+            }
             // 分叉窗口：先给占位会话在 DB 里建出真实行，侧栏和后续消息才有归属。
             let seeded_id = match checkpoints_bridge::seeded_conversation_id().as_deref() {
                 Some(placeholder) => checkpoints_bridge::materialize_fork(placeholder).await,
@@ -4904,7 +4950,14 @@ pub fn Console(
             };
             match list_conversations().await {
                 Ok(list) => {
+                    // 恢复历史对话：优先最近一条「有消息」的会话，跳过空会话（新建未用 / 发送失败留下）。
+                    // 启动时不创建新会话；只有列表全空时才回退到首条，仍无则用占位 id。
                     let active_id = seeded_id
+                        .or_else(|| {
+                            list.iter()
+                                .find(|c| c.message_count > 0)
+                                .map(|c| c.id.clone())
+                        })
                         .or_else(|| list.first().map(|c| c.id.clone()))
                         .unwrap_or_else(|| "default".to_string());
                     conversations.set(list);
@@ -5282,6 +5335,8 @@ pub fn Console(
                 // Web 由服务端按插件 manifest 发现；Desktop 由本地预览上下文填充。
                 mcp: mcp_context,
                 preview_plugin_id,
+                // 桌面端有可见的集成终端：exec_bash 交给它执行，Web 端仍由 core 本地跑。
+                terminal_host: cfg!(all(feature = "native", not(target_arch = "wasm32"))),
             };
 
             // 任务运行期间占住工作区：其他窗口此时点回撤会被挡住，免得边写边覆盖。
@@ -5311,6 +5366,32 @@ pub fn Console(
                             if changed {
                                 chat_subtasks.set(list);
                             }
+                        }
+                        return;
+                    }
+                    // core 请求在集成终端执行命令：界面可见地跑，并把结果回传。
+                    SseEvent::TerminalExec {
+                        id,
+                        command,
+                        cwd,
+                        timeout_sec,
+                        ..
+                    } => {
+                        let (id, command, cwd, timeout_sec) =
+                            (*id, command.clone(), cwd.clone(), *timeout_sec);
+                        #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+                        {
+                            show_terminal.set(true);
+                            crate::desktop::terminal::exec_in_terminal(
+                                id,
+                                command,
+                                cwd,
+                                timeout_sec,
+                            );
+                        }
+                        #[cfg(not(all(feature = "native", not(target_arch = "wasm32"))))]
+                        {
+                            let _ = (id, command, cwd, timeout_sec);
                         }
                         return;
                     }
@@ -5397,7 +5478,21 @@ pub fn Console(
                     chat_messages,
                     chat_messages_cache,
                 );
-                if assistant_idx < msgs.len()
+                // 暂停：已经产出的正文 / Endless 步骤时间线必须留在会话里，否则一按暂停
+                // 整段可见历史就会凭空消失；只有「一行都没产出」的空助手气泡才丢弃。
+                let has_output = matches!(
+                    msgs.get(assistant_idx),
+                    Some(UiChatMessage::Assistant { content, thinking, .. })
+                        if !content.trim().is_empty() || !thinking.steps.is_empty()
+                );
+                if has_output {
+                    if let Some(UiChatMessage::Assistant { thinking, .. }) =
+                        msgs.get_mut(assistant_idx)
+                    {
+                        // 停止转圈：这一轮不会再推事件了。
+                        thinking.status = ThinkingStatus::Done;
+                    }
+                } else if assistant_idx < msgs.len()
                     && matches!(
                         msgs.get(assistant_idx),
                         Some(UiChatMessage::Assistant { id: None, .. })
@@ -5831,7 +5926,6 @@ pub fn Console(
                         chat_history_open.set(next_w > closed + 0.5);
                         last_pointer_x.set(Some(current_x));
                     }
-                    #[cfg(not(target_arch = "wasm32"))]
                     ConsoleResizeKind::Terminal => {
                         let Some(previous_y) = last_pointer_y() else {
                             last_pointer_y.set(Some(current_y));
@@ -5911,9 +6005,6 @@ pub fn Console(
                                 aria_label: "搜索",
                                 onclick: move |_| {
                                     active_tab.set("search");
-                                    if !super::files::fs_available() {
-                                        toast.warning("Web 端无法搜索本机文件");
-                                    }
                                 },
                                 Icon {
                                     icon: LdSearch,
@@ -7834,78 +7925,31 @@ pub fn Console(
                             // 与上方 style 常量导入条件一致：仅 wasm32 + web 编译
                             #[cfg(all(target_arch = "wasm32", feature = "web"))]
                             {
-                                let terminal_is_max =
-                                    (terminal_height() - AC_TERMINAL_MAX_HEIGHT_PX).abs() < 0.5;
                                 rsx! {
-                                    div { class: TERMINAL_PANEL,
-                                        div { class: TERMINAL_TOOLBAR,
-                                            span { class: TERMINAL_TOOLBAR_TITLE, "终端" }
-                                            div { class: TERMINAL_TOOLBAR_ACTIONS,
-                                                if terminal_is_max {
-                                                    button {
-                                                        r#type: "button",
-                                                        class: TERMINAL_TOOLBAR_BTN,
-                                                        title: "最小化终端",
-                                                        aria_label: "最小化终端",
-                                                        onclick: move |_| {
-                                                            let restore = terminal_pre_maximize_height()
-                                                                .unwrap_or(AC_TERMINAL_DEFAULT_HEIGHT_PX)
-                                                                .clamp(
-                                                                    AC_TERMINAL_MIN_HEIGHT_PX,
-                                                                    AC_TERMINAL_MAX_HEIGHT_PX,
-                                                                );
-                                                            terminal_height.set(restore);
-                                                            terminal_pre_maximize_height.set(None);
-                                                        },
-                                                        Icon {
-                                                            icon: LdChevronDown,
-                                                            width: 14,
-                                                            height: 14,
-                                                            fill: "currentColor",
-                                                        }
-                                                    }
-                                                } else {
-                                                    button {
-                                                        r#type: "button",
-                                                        class: TERMINAL_TOOLBAR_BTN,
-                                                        title: "最大化终端",
-                                                        aria_label: "最大化终端",
-                                                        onclick: move |_| {
-                                                            let current = terminal_height();
-                                                            if (current - AC_TERMINAL_MAX_HEIGHT_PX).abs() >= 0.5 {
-                                                                terminal_pre_maximize_height.set(Some(current));
-                                                                terminal_height.set(AC_TERMINAL_MAX_HEIGHT_PX);
-                                                            }
-                                                        },
-                                                        Icon {
-                                                            icon: LdChevronUp,
-                                                            width: 14,
-                                                            height: 14,
-                                                            fill: "currentColor",
-                                                        }
-                                                    }
-                                                }
-                                                button {
-                                                    r#type: "button",
-                                                    class: TERMINAL_TOOLBAR_BTN,
-                                                    title: "关闭终端",
-                                                    aria_label: "关闭终端",
-                                                    onclick: move |_| show_terminal.set(false),
-                                                    Icon {
-                                                        icon: LdX,
-                                                        width: 14,
-                                                        height: 14,
-                                                        fill: "currentColor",
-                                                    }
-                                                }
+                                    crate::web::terminal::WebTerminal {
+                                        show_terminal,
+                                        on_resize_start: move |event: MouseEvent| {
+                                            active_resize.set(Some(ConsoleResizeKind::Terminal));
+                                            last_pointer_y.set(Some(event.data.client_coordinates().y));
+                                        },
+                                        is_maximized: (terminal_height() - AC_TERMINAL_MAX_HEIGHT_PX).abs() < 0.5,
+                                        on_maximize: move |_| {
+                                            let current = terminal_height();
+                                            if (current - AC_TERMINAL_MAX_HEIGHT_PX).abs() >= 0.5 {
+                                                terminal_pre_maximize_height.set(Some(current));
+                                                terminal_height.set(AC_TERMINAL_MAX_HEIGHT_PX);
                                             }
-                                        }
-                                        div { class: TERMINAL_UNAVAILABLE,
-                                            p { "Web 端不提供本机终端。" }
-                                            p { class: TERMINAL_UNAVAILABLE_HINT,
-                                                "请使用桌面应用打开交互式 shell。"
-                                            }
-                                        }
+                                        },
+                                        on_minimize: move |_| {
+                                            let restore = terminal_pre_maximize_height()
+                                                .unwrap_or(AC_TERMINAL_DEFAULT_HEIGHT_PX)
+                                                .clamp(
+                                                    AC_TERMINAL_MIN_HEIGHT_PX,
+                                                    AC_TERMINAL_MAX_HEIGHT_PX,
+                                                );
+                                            terminal_height.set(restore);
+                                            terminal_pre_maximize_height.set(None);
+                                        },
                                     }
                                 }
                             }
@@ -8294,6 +8338,28 @@ pub fn Console(
                                     let show_bubble = answer_ready && !running;
                                     let show_thinking = thinking.has_visible_content()
                                         || (chat_busy() && !show_bubble);
+                                    // 暂停 / 结束后即使还没产出正文（Endless 常见），也把复制与
+                                    // tokens 一起挂在时间线末尾，避免“暂停后什么都没有”。
+                                    let show_actions =
+                                        !running && (answer_ready || thinking.has_visible_content());
+                                    // Endless 的「复制」要带上完整思考/步骤过程 + 最终回答；
+                                    // 其它模式仍以回答为主，没有正文时回退到步骤时间线，避免复制空字符串。
+                                    let trace_text = trace_plain_text(&thinking);
+                                    let copy_text = if matches!(
+                                        chat_agent_mode(),
+                                        ChatAgentMode::Endless
+                                    ) {
+                                        match (trace_text.trim().is_empty(), answer_ready) {
+                                            (false, true) => format!("{trace_text}\n\n---\n\n{content}"),
+                                            (false, false) => trace_text,
+                                            (true, true) => content.clone(),
+                                            (true, false) => String::new(),
+                                        }
+                                    } else if answer_ready {
+                                        content.clone()
+                                    } else {
+                                        trace_text
+                                    };
                                     let thinking_busy = running;
                                     rsx! {
                                     div { class: "{CHAT_MESSAGE} {CHAT_MESSAGE_AI}",
@@ -8463,7 +8529,7 @@ pub fn Console(
                                                     }
                                                 }
                                             }
-                                            if show_bubble {
+                                            if show_actions {
                                             div {
                                                     class: CHAT_AI_ACTIONS,
                                                     "data-error": is_error,
@@ -8473,8 +8539,8 @@ pub fn Console(
                                                     title: "复制",
                                                     aria_label: "复制助手回复",
                                                     onclick: {
-                                                        let content = content.clone();
-                                                        move |_| copy_text_to_clipboard(content.clone())
+                                                        let text = copy_text.clone();
+                                                        move |_| copy_text_to_clipboard(text.clone())
                                                     },
                                                     Icon {
                                                         icon: LdCopy,

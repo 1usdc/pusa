@@ -16,6 +16,11 @@ use protocol::StrategyEvent;
 
 pub const ERR_MODEL_REQUIRED: &str = "model_required";
 
+/// 回传宿主终端里一条 `TerminalExec` 的执行结果（桌面端集成终端执行 `exec_bash`）。
+pub fn terminal_result(id: i64, exit_code: i32, output: &str) -> bool {
+    ffi::terminal_result(id, exit_code, output)
+}
+
 pub fn require_model_id(model: &str) -> Result<&str> {
     let trimmed = model.trim();
     if trimmed.is_empty() {
@@ -484,6 +489,15 @@ impl RuntimeContext {
             json!({ "conversation_id": conversation_id }),
         )
         .await
+    }
+
+    /// 回收上一进程遗留的非终态 run：标记 `interrupted` 并释放会话租约。
+    ///
+    /// 桌面端每次进程启动（含 dx 热重载）调用一次；否则上个进程被杀后遗留的 running
+    /// 记录会在租约失效前让新对话返回 `conversation_busy`。
+    pub async fn recover_orphan_runs(&self) -> Result<usize> {
+        self.call_json_async("recover_orphan_runs", ffi::args_empty())
+            .await
     }
 
     /// 断线续传：取该会话 `seq > after_seq` 的事件日志。

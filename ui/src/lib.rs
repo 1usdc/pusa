@@ -152,43 +152,29 @@ fn WebAppShell() -> Element {
         spawn(async move {
             let identity = crate::web::auth::fetch_me().await;
             me.set(identity.clone());
-            auth_checked.set(true);
+            // 未登录：立即渲染登录页，不必等文件系统探测。
+            if identity.is_none() {
+                auth_checked.set(true);
+                return;
+            }
 
             // 探测 Web 文件浏览器是否可用
             let _ = web_sys::console::log_1(&"[pusa] probe_web_fs_available start".into());
             // admin 或带 Read 权限的用户可以用
-            let ok = match &identity {
+            let can_read = match &identity {
                 Some(me) => {
                     if me.is_admin {
-                        match crate::web::fs_api::fs_list("/").await {
-                            Ok(_) => true,
-                            Err(e) => {
-                                let _ = web_sys::console::log_1(
-                                    &format!("[pusa] probe fs_list failed: {}", e).into(),
-                                );
-                                false
-                            }
-                        }
+                        true
                     } else {
                         match crate::web::auth::fetch_available_tools().await {
                             Ok(tools) => {
-                                let allowed: std::collections::HashSet<_> =
-                                    tools.tools.iter().cloned().collect();
-                                if !allowed.contains("Read") {
+                                if tools.tools.iter().any(|t| t == "Read") {
+                                    true
+                                } else {
                                     let _ = web_sys::console::log_1(
                                         &"[pusa] probe: user missing Read tool".into(),
                                     );
                                     false
-                                } else {
-                                    match crate::web::fs_api::fs_list("/").await {
-                                        Ok(_) => true,
-                                        Err(e) => {
-                                            let _ = web_sys::console::log_1(
-                                                &format!("[pusa] probe fs_list failed: {}", e).into(),
-                                            );
-                                            false
-                                        }
-                                    }
                                 }
                             }
                             Err(e) => {
@@ -207,16 +193,44 @@ fn WebAppShell() -> Element {
                     false
                 }
             };
+            let mut ok = false;
+            if can_read {
+                // 以服务端 PUSA_FS_ROOT 为根（可能不是 "/"），否则非默认部署会全部越界。
+                match crate::web::fs_api::fs_get_root().await {
+                    Ok(root) if !root.trim().is_empty() => {
+                        crate::shell::files::fs_sync_workspace_root(&root);
+                        match crate::web::fs_api::fs_list(&root).await {
+                            Ok(_) => ok = true,
+                            Err(e) => {
+                                let _ = web_sys::console::log_1(
+                                    &format!("[pusa] probe fs_list failed: {}", e).into(),
+                                );
+                            }
+                        }
+                    }
+                    Ok(_) => match crate::web::fs_api::fs_list("/").await {
+                        Ok(_) => ok = true,
+                        Err(e) => {
+                            let _ = web_sys::console::log_1(
+                                &format!("[pusa] probe fs_list / failed: {}", e).into(),
+                            );
+                        }
+                    },
+                    Err(e) => {
+                        let _ = web_sys::console::log_1(
+                            &format!("[pusa] probe fs_get_root failed: {}", e).into(),
+                        );
+                    }
+                }
+            }
             if ok {
                 let _ = web_sys::console::log_1(
                     &"[pusa] probe SUCCESS: enabling file browser".into(),
                 );
                 fs_enabled_eff.set(true);
-                // 同步更新 workspace root
-                use std::sync::OnceLock;
-                static ROOT: OnceLock<String> = OnceLock::new();
-                let _ = ROOT.set("/".to_string());
             }
+            // 探测结束再放行界面：文件树 / 搜索首次挂载时就拿到真实 root 与可用状态。
+            auth_checked.set(true);
         });
     });
 

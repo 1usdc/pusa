@@ -38,6 +38,23 @@ const RECENT_STORE_CAP: usize = 20;
 /// 首页 logo 右键菜单展示条数。
 pub const RECENT_DISPLAY_CAP: usize = 5;
 
+/// Windows 的 `canonicalize` 会带 `\\?\` verbatim 前缀。它只对超长路径有意义，
+/// 显示、最近项目列表、终端 cwd 都不需要；而且 cmd.exe 会把它当 UNC 路径并回退到
+/// `C:\Windows`。所以路径出口统一剥掉：`\\?\C:\x` → `C:\x`，`\\?\UNC\srv\share` → `\\srv\share`。
+pub fn normalize_path(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest.to_string());
+        }
+    }
+    path
+}
+
 /// 侧栏 / 标签页用的目录项。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FsEntry {
@@ -299,7 +316,7 @@ fn normalize_recent_dirs(dirs: impl IntoIterator<Item = String>) -> Vec<String> 
         if !path.is_dir() {
             continue;
         }
-        let abs = path.canonicalize().unwrap_or(path);
+        let abs = normalize_path(path.canonicalize().unwrap_or(path));
         let s = abs.to_string_lossy().into_owned();
         if out.iter().any(|existing| existing == &s) {
             continue;
@@ -322,9 +339,18 @@ pub fn recent_project_dirs() -> Vec<String> {
 
 /// 从最近打开列表移除目录（只改记录，不删除磁盘上的项目）。
 pub fn forget_recent_project_dir(path: &str) {
+    // 弹窗展示的是剥掉 `\\?\` 的路径，旧记录里可能还是 verbatim 形式，按归一化后比较。
+    let target = normalize_path(PathBuf::from(path.trim()))
+        .to_string_lossy()
+        .into_owned();
     let mut store = load_recent_store();
     let before = store.dirs.len();
-    store.dirs.retain(|d| d != path);
+    store.dirs.retain(|d| {
+        normalize_path(PathBuf::from(d.trim()))
+            .to_string_lossy()
+            .into_owned()
+            != target
+    });
     if store.dirs.len() != before {
         save_recent_store(&store);
     }
@@ -335,10 +361,15 @@ pub fn record_recent_project_dir(path: &Path) {
     if !path.is_dir() {
         return;
     }
-    let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let abs = normalize_path(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
     let key = abs.to_string_lossy().into_owned();
     let mut store = load_recent_store();
-    store.dirs.retain(|p| p != &key);
+    store.dirs.retain(|p| {
+        normalize_path(PathBuf::from(p.trim()))
+            .to_string_lossy()
+            .into_owned()
+            != key
+    });
     store.dirs.insert(0, key);
     store.dirs = normalize_recent_dirs(store.dirs);
     save_recent_store(&store);
@@ -367,9 +398,10 @@ pub fn set_workspace_root(path: &Path) -> Result<PathBuf, String> {
     if !path.is_dir() {
         return Err("请选择有效的项目目录。".into());
     }
-    let abs = path
-        .canonicalize()
-        .map_err(|e| format!("无法解析目录：{e}"))?;
+    let abs = normalize_path(
+        path.canonicalize()
+            .map_err(|e| format!("无法解析目录：{e}"))?,
+    );
     std::env::set_var("PUSA_TOOLS_ROOT", &abs);
     record_recent_project_dir(&abs);
     // 后台重建/增量语义索引（需已配置 API Key）。
@@ -404,7 +436,7 @@ pub fn workspace_root() -> PathBuf {
         return PathBuf::new();
     }
     let root = shared::tools::file::project_root();
-    root.canonicalize().unwrap_or(root)
+    normalize_path(root.canonicalize().unwrap_or(root))
 }
 
 pub fn root_display_name(root: &Path) -> String {
@@ -502,7 +534,7 @@ pub fn list_dir(dir: &Path) -> Result<Vec<FsEntry>, String> {
             continue;
         }
         let is_dir = item.file_type().map(|t| t.is_dir()).unwrap_or(false);
-        let abs = path.canonicalize().unwrap_or(path);
+        let abs = normalize_path(path.canonicalize().unwrap_or(path));
         entries.push(FsEntry {
             name,
             path: abs.to_string_lossy().into_owned(),
@@ -717,7 +749,7 @@ pub fn create_file(parent: &Path, name: &str) -> Result<PathBuf, String> {
         fs::create_dir_all(p).map_err(|e| format!("创建父目录失败：{e}"))?;
     }
     fs::write(&path, "").map_err(|e| format!("创建文件失败：{e}"))?;
-    Ok(path.canonicalize().unwrap_or(path))
+    Ok(normalize_path(path.canonicalize().unwrap_or(path)))
 }
 
 pub fn create_folder(parent: &Path, name: &str) -> Result<PathBuf, String> {
@@ -727,7 +759,7 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<PathBuf, String> {
         return Err("同名文件或文件夹已存在。".into());
     }
     fs::create_dir_all(&path).map_err(|e| format!("创建文件夹失败：{e}"))?;
-    Ok(path.canonicalize().unwrap_or(path))
+    Ok(normalize_path(path.canonicalize().unwrap_or(path)))
 }
 
 /// 重命名文件或文件夹（仅改末段名，不跨目录）。
@@ -741,7 +773,7 @@ pub fn rename_entry(path: &Path, new_name: &str) -> Result<PathBuf, String> {
         return Err("同名文件或文件夹已存在。".into());
     }
     fs::rename(path, &dest).map_err(|e| format!("重命名失败：{e}"))?;
-    Ok(dest.canonicalize().unwrap_or(dest))
+    Ok(normalize_path(dest.canonicalize().unwrap_or(dest)))
 }
 
 /// 删除文件或目录（目录递归删除）。
@@ -772,7 +804,7 @@ pub fn copy_entry_into(src: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
         }
         fs::copy(src, &dest).map_err(|e| format!("复制失败：{e}"))?;
     }
-    Ok(dest.canonicalize().unwrap_or(dest))
+    Ok(normalize_path(dest.canonicalize().unwrap_or(dest)))
 }
 
 fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<(), String> {
@@ -801,7 +833,7 @@ pub fn move_entry_into(src: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
         return Err(format!("目标已存在：{}", dest.display()));
     }
     fs::rename(src, &dest).map_err(|e| format!("移动失败：{e}"))?;
-    Ok(dest.canonicalize().unwrap_or(dest))
+    Ok(normalize_path(dest.canonicalize().unwrap_or(dest)))
 }
 
 /// 在系统文件管理器中显示并选中该路径。
@@ -945,44 +977,6 @@ pub fn confirm_replace_all(file_count: usize, match_count: usize, skipped_dirty:
     }
     let result = rfd::MessageDialog::new()
         .set_title("全部替换")
-        .set_description(desc)
-        .set_buttons(rfd::MessageButtons::OkCancel)
-        .set_level(rfd::MessageLevel::Warning)
-        .show();
-    matches!(result, rfd::MessageDialogResult::Ok)
-}
-
-/// 删除确认对话框；用户取消返回 `false`。
-pub fn confirm_delete(path: &Path) -> bool {
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_else(|| path.to_str().unwrap_or("该项"));
-    let desc = if path.is_dir() {
-        format!("确定删除文件夹「{name}」及其全部内容？此操作不可撤销。")
-    } else {
-        format!("确定删除「{name}」？此操作不可撤销。")
-    };
-    let result = rfd::MessageDialog::new()
-        .set_title("删除")
-        .set_description(desc)
-        .set_buttons(rfd::MessageButtons::OkCancel)
-        .set_level(rfd::MessageLevel::Warning)
-        .show();
-    matches!(result, rfd::MessageDialogResult::Ok)
-}
-
-/// 多选删除确认。
-pub fn confirm_delete_many(count: usize) -> bool {
-    if count == 0 {
-        return false;
-    }
-    if count == 1 {
-        return true;
-    }
-    let desc = format!("确定删除选中的 {count} 项？此操作不可撤销。");
-    let result = rfd::MessageDialog::new()
-        .set_title("删除")
         .set_description(desc)
         .set_buttons(rfd::MessageButtons::OkCancel)
         .set_level(rfd::MessageLevel::Warning)
