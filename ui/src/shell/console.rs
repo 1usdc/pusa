@@ -66,27 +66,27 @@ use crate::shell::style::{
     CHAT_AGENT_MODE_BTN_LABEL, CHAT_AGENT_MODE_OPT, CHAT_AGENT_MODE_OPT_CHECK,
     CHAT_AGENT_MODE_OPT_ICON, CHAT_AGENT_MODE_OPT_LABEL, CHAT_AGENT_MODE_SHEET, CHAT_AI_ACTIONS,
     CHAT_AI_ACTION_BTN, CHAT_AI_ACTION_ICON, CHAT_AI_ACTION_TEXT, CHAT_AI_META, CHAT_AI_META_GROUP,
-    CHAT_AI_META_PANEL, CHAT_AI_META_ROW, CHAT_AI_STACK, CHAT_BODY, CHAT_BUBBLE, CHAT_BUBBLE_AI,
-    CHAT_BUBBLE_EDIT, CHAT_BUBBLE_EDIT_ACTIONS, CHAT_BUBBLE_EDIT_SEND, CHAT_BUBBLE_EDIT_UPLOAD,
-    CHAT_BUBBLE_USER, CHAT_BUBBLE_USER_EDITING, CHAT_BUBBLE_USER_TEXT, CHAT_COMPOSER_CE,
-    CHAT_COMPOSER_STACK, CHAT_COMPOSER_TOOLBAR, CHAT_FILE_INPUT, CHAT_HEADER, CHAT_HEADER_ICON,
-    CHAT_HIDDEN, CHAT_HISTORY_CREATE, CHAT_HISTORY_CREATE_ICON, CHAT_HISTORY_EDIT_ACTION,
-    CHAT_HISTORY_EDIT_ACTIONS, CHAT_HISTORY_EDIT_WRAP, CHAT_HISTORY_ERROR, CHAT_HISTORY_ITEM,
-    CHAT_HISTORY_ITEM_BODY, CHAT_HISTORY_ITEM_PREVIEW, CHAT_HISTORY_ITEM_PREVIEW_ROW,
-    CHAT_HISTORY_ITEM_RUNNING, CHAT_HISTORY_PANEL, CHAT_HISTORY_RAIL_ICON, CHAT_HISTORY_RESIZER,
-    CHAT_HISTORY_ROW, CHAT_HISTORY_TITLE_INPUT, CHAT_INPUT_SHELL, CHAT_INPUT_WRAP,
-    CHAT_JUMP_BOTTOM, CHAT_JUMP_HOST, CHAT_MAIN, CHAT_MESSAGE, CHAT_MESSAGE_AI, CHAT_MESSAGE_USER,
-    CHAT_MODE_SHEET, CHAT_MODE_SHEET_BACKDROP, CHAT_MODE_TRIGGER, CHAT_MODE_TRIGGER_CHEVRON,
-    CHAT_MODE_TRIGGER_LABEL, CHAT_MODE_WRAP, CHAT_NAV, CHAT_NAV_DOT, CHAT_NEW_TASK_HINT,
-    CHAT_NEW_TASK_HINT_HOST, CHAT_NEW_TASK_HINT_LATER, CHAT_NEW_TASK_HINT_NEW,
-    CHAT_NEW_TASK_HINT_TEXT, CHAT_RESIZER, CHAT_SEND_BTN, CHAT_SEND_ICON, CHAT_SEND_PAUSE,
-    CHAT_SEND_READY, CHAT_SHEET_CHECK, CHAT_SHEET_CUSTOM, CHAT_SHEET_CUSTOM_ACTIONS,
-    CHAT_SHEET_CUSTOM_INPUT, CHAT_SHEET_CUSTOM_KEY, CHAT_SHEET_EDIT, CHAT_SHEET_EDIT_ACTIONS,
-    CHAT_SHEET_EDIT_CANCEL, CHAT_SHEET_EDIT_PANEL, CHAT_SHEET_EDIT_SAVE, CHAT_SHEET_GROUP,
-    CHAT_SHEET_GROUP_BODY, CHAT_SHEET_GROUP_CHEVRON, CHAT_SHEET_GROUP_COUNT, CHAT_SHEET_GROUP_HEAD,
-    CHAT_SHEET_GROUP_PROBE, CHAT_SHEET_GROUP_TITLE, CHAT_SHEET_NET_DOT, CHAT_SHEET_OPT,
-    CHAT_SHEET_OPT_MAIN, CHAT_SHEET_OPT_ROW, CHAT_SHEET_PILL_BTN, CHAT_SHEET_SPIN, CHAT_SHEET_SUB,
-    CHAT_SHEET_TITLE, CHAT_SHEET_TITLE_ROW, CHAT_SUBTASK_CHECK, CHAT_SUBTASK_IDX,
+    CHAT_AI_META_PANEL, CHAT_AI_META_ROW, CHAT_AI_STACK, CHAT_ANSWER_SCROLL, CHAT_BODY,
+    CHAT_BUBBLE, CHAT_BUBBLE_AI, CHAT_BUBBLE_EDIT, CHAT_BUBBLE_EDIT_ACTIONS, CHAT_BUBBLE_EDIT_SEND,
+    CHAT_BUBBLE_EDIT_UPLOAD, CHAT_BUBBLE_USER, CHAT_BUBBLE_USER_EDITING, CHAT_BUBBLE_USER_TEXT,
+    CHAT_COMPOSER_CE, CHAT_COMPOSER_STACK, CHAT_COMPOSER_TOOLBAR, CHAT_FILE_INPUT, CHAT_HEADER,
+    CHAT_HEADER_ICON, CHAT_HIDDEN, CHAT_HISTORY_CREATE, CHAT_HISTORY_CREATE_ICON,
+    CHAT_HISTORY_EDIT_ACTION, CHAT_HISTORY_EDIT_ACTIONS, CHAT_HISTORY_EDIT_WRAP,
+    CHAT_HISTORY_ERROR, CHAT_HISTORY_ITEM, CHAT_HISTORY_ITEM_BODY, CHAT_HISTORY_ITEM_PREVIEW,
+    CHAT_HISTORY_ITEM_PREVIEW_ROW, CHAT_HISTORY_ITEM_RUNNING, CHAT_HISTORY_PANEL,
+    CHAT_HISTORY_RAIL_ICON, CHAT_HISTORY_RESIZER, CHAT_HISTORY_ROW, CHAT_HISTORY_TITLE_INPUT,
+    CHAT_INPUT_SHELL, CHAT_INPUT_WRAP, CHAT_JUMP_BOTTOM, CHAT_JUMP_HOST, CHAT_MAIN, CHAT_MESSAGE,
+    CHAT_MESSAGE_AI, CHAT_MESSAGE_USER, CHAT_MODE_SHEET, CHAT_MODE_SHEET_BACKDROP,
+    CHAT_MODE_TRIGGER, CHAT_MODE_TRIGGER_CHEVRON, CHAT_MODE_TRIGGER_LABEL, CHAT_MODE_WRAP,
+    CHAT_NAV, CHAT_NAV_DOT, CHAT_NEW_TASK_HINT, CHAT_NEW_TASK_HINT_HOST, CHAT_NEW_TASK_HINT_LATER,
+    CHAT_NEW_TASK_HINT_NEW, CHAT_NEW_TASK_HINT_TEXT, CHAT_RESIZER, CHAT_SEND_BTN, CHAT_SEND_ICON,
+    CHAT_SEND_PAUSE, CHAT_SEND_READY, CHAT_SHEET_CHECK, CHAT_SHEET_CUSTOM,
+    CHAT_SHEET_CUSTOM_ACTIONS, CHAT_SHEET_CUSTOM_INPUT, CHAT_SHEET_CUSTOM_KEY, CHAT_SHEET_EDIT,
+    CHAT_SHEET_EDIT_ACTIONS, CHAT_SHEET_EDIT_CANCEL, CHAT_SHEET_EDIT_PANEL, CHAT_SHEET_EDIT_SAVE,
+    CHAT_SHEET_GROUP, CHAT_SHEET_GROUP_BODY, CHAT_SHEET_GROUP_CHEVRON, CHAT_SHEET_GROUP_COUNT,
+    CHAT_SHEET_GROUP_HEAD, CHAT_SHEET_GROUP_PROBE, CHAT_SHEET_GROUP_TITLE, CHAT_SHEET_NET_DOT,
+    CHAT_SHEET_OPT, CHAT_SHEET_OPT_MAIN, CHAT_SHEET_OPT_ROW, CHAT_SHEET_PILL_BTN, CHAT_SHEET_SPIN,
+    CHAT_SHEET_SUB, CHAT_SHEET_TITLE, CHAT_SHEET_TITLE_ROW, CHAT_SUBTASK_CHECK, CHAT_SUBTASK_IDX,
     CHAT_SUBTASK_ITEM_TEXT, CHAT_SUBTASK_PANEL, CHAT_SUBTASK_PANEL_COUNT, CHAT_SUBTASK_PANEL_HEAD,
     CHAT_SUBTASK_PANEL_HOST, CHAT_SUBTASK_PANEL_TITLE, CHAT_SUBTASK_ROW, CHAT_SUBTASK_ROW_DONE,
     CHAT_SUBTASK_ROW_FAILED, CHAT_SUBTASK_ROW_PENDING, CHAT_SUBTASK_ROW_RUNNING, CHAT_THREAD,
@@ -2352,6 +2352,15 @@ fn schedule_chat_thread_scroll_bottom() {
             return;
         };
         he.set_scroll_top(he.scroll_height());
+        if let Ok(inners) = doc.query_selector_all("[data-ac-inner-scroll=\"true\"]") {
+            for i in 0..inners.length() {
+                if let Some(node) = inners.item(i) {
+                    if let Ok(inner) = node.dyn_into::<web_sys::HtmlElement>() {
+                        inner.set_scroll_top(inner.scroll_height());
+                    }
+                }
+            }
+        }
     });
 }
 
@@ -2366,6 +2375,9 @@ fn schedule_chat_thread_scroll_bottom() {
     const el = document.getElementById('ac-chat-thread');
     if (!el) return;
     el.scrollTop = el.scrollHeight;
+    el.querySelectorAll('[data-ac-inner-scroll="true"]').forEach((n) => {
+      n.scrollTop = n.scrollHeight;
+    });
   };
   go();
   if (typeof requestAnimationFrame === 'function') {
@@ -2567,6 +2579,10 @@ fn chat_jump_bottom_listen_js() -> String {
   const stick = (el) => {{
     if (window.__acChatFollow === false) return;
     if (distOf(el) > 1) el.scrollTop = el.scrollHeight;
+    // 单条回答 / Endless 时间线的内层滚动也要跟到最新内容。
+    el.querySelectorAll('[data-ac-inner-scroll="true"]').forEach((n) => {{
+      n.scrollTop = n.scrollHeight;
+    }});
   }};
   /** 当前所处的提问：视口顶部（留 24px 余量）之前最后一条 user 消息。 */
   const activeOf = (el) => {{
@@ -8292,6 +8308,7 @@ pub fn Console(
                                                     chat_messages,
                                                     thinking: thinking.clone(),
                                                     busy: thinking_busy,
+                                                    endless: matches!(chat_agent_mode(), ChatAgentMode::Endless),
                                                     on_open_trace_file: {
                                                         let switch_to_conversation =
                                                             switch_to_conversation.clone();
@@ -8412,7 +8429,10 @@ pub fn Console(
                                             }
                                             if show_bubble {
                                                 div { class: "{CHAT_BUBBLE} {CHAT_BUBBLE_AI}",
-                                                    ChatMarkdownBody {
+                                                    div {
+                                                        class: CHAT_ANSWER_SCROLL,
+                                                        "data-ac-inner-scroll": "true",
+                                                        ChatMarkdownBody {
                                                         content: content.clone(),
                                                         // 回复里的命令块：点「运行」直接丢给终端执行。
                                                         on_run_command: move |command: String| {
@@ -8439,6 +8459,7 @@ pub fn Console(
                                                                 toast.error("命令仅桌面版可在终端执行。");
                                                             }
                                                         },
+                                                        }
                                                     }
                                                 }
                                             }

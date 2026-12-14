@@ -392,8 +392,17 @@ pub fn open_project_directory_dialog() -> Result<Option<PathBuf>, String> {
 }
 
 /// 工作区根路径（绝对路径优先）。
+///
+/// 首次启动既没有 `PUSA_TOOLS_ROOT` 也没有最近项目时返回空路径，
+/// 由用户通过「打开项目」选择后再打开工作区；有保存路径时仍自动恢复。
 pub fn workspace_root() -> PathBuf {
     restore_tools_root_if_needed();
+    let configured = std::env::var("PUSA_TOOLS_ROOT")
+        .map(|r| !r.trim().is_empty() && Path::new(&r).is_dir())
+        .unwrap_or(false);
+    if !configured {
+        return PathBuf::new();
+    }
     let root = shared::tools::file::project_root();
     root.canonicalize().unwrap_or(root)
 }

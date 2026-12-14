@@ -1,12 +1,12 @@
 //! 聊天区 Agent 思考 / 工具步骤（Cursor 式：步骤时间线在上，回答在下）。
 use crate::shell::style::{
-    CHAT_SUBTASK_BADGE, CHAT_SUBTASK_CARD, CHAT_SUBTASK_HEAD, CHAT_SUBTASK_OPEN,
-    CHAT_SUBTASK_STATUS, CHAT_SUBTASK_SUMMARY, CHAT_SUBTASK_TEXT, CHAT_SUBTASK_TITLE, CHAT_TRACE,
-    CHAT_TRACE_ACTIVITY, CHAT_TRACE_ACTIVITY_LABEL, CHAT_TRACE_BODY, CHAT_TRACE_CHEVRON,
-    CHAT_TRACE_LIST, CHAT_TRACE_MINI_CHEVRON, CHAT_TRACE_PRIMARY, CHAT_TRACE_PRIMARY_LINK,
-    CHAT_TRACE_PULSE, CHAT_TRACE_ROW, CHAT_TRACE_SECONDARY, CHAT_TRACE_SUMMARY,
-    CHAT_TRACE_SUMMARY_LABEL, CHAT_TRACE_THOUGHT_BODY, CHAT_TRACE_THOUGHT_BTN,
-    CHAT_TRACE_THOUGHT_HEAD, CHAT_TRACE_VERB, CHAT_TRACE_WAITING,
+    CHAT_ENDLESS_SCROLL, CHAT_SUBTASK_BADGE, CHAT_SUBTASK_CARD, CHAT_SUBTASK_HEAD,
+    CHAT_SUBTASK_OPEN, CHAT_SUBTASK_STATUS, CHAT_SUBTASK_SUMMARY, CHAT_SUBTASK_TEXT,
+    CHAT_SUBTASK_TITLE, CHAT_TRACE, CHAT_TRACE_ACTIVITY, CHAT_TRACE_ACTIVITY_LABEL,
+    CHAT_TRACE_BODY, CHAT_TRACE_CHEVRON, CHAT_TRACE_LIST, CHAT_TRACE_MINI_CHEVRON,
+    CHAT_TRACE_PRIMARY, CHAT_TRACE_PRIMARY_LINK, CHAT_TRACE_PULSE, CHAT_TRACE_ROW,
+    CHAT_TRACE_SECONDARY, CHAT_TRACE_SUMMARY, CHAT_TRACE_SUMMARY_LABEL, CHAT_TRACE_THOUGHT_BODY,
+    CHAT_TRACE_THOUGHT_BTN, CHAT_TRACE_THOUGHT_HEAD, CHAT_TRACE_VERB, CHAT_TRACE_WAITING,
 };
 
 use super::facade::load_agent_run_detail;
@@ -501,6 +501,8 @@ pub fn ChatThinkingPanel(
     thinking: UiAgentThinking,
     /// 尚无最终回答、仍在跑 Agent 时为 true（用于等待态）。
     busy: bool,
+    /// Endless 模式：时间线限高滚动，便于查看未停止前累积的所有阶段回答。
+    endless: bool,
     /// 点击「编辑/读取/写入」文件名时打开中间栏。
     on_open_trace_file: EventHandler<TraceFileOpen>,
 ) -> Element {
@@ -548,7 +550,9 @@ pub fn ChatThinkingPanel(
             }
 
             if expanded {
-                div { class: CHAT_TRACE_BODY,
+                div {
+                    class: if endless { format!("{CHAT_TRACE_BODY} {CHAT_ENDLESS_SCROLL}") } else { CHAT_TRACE_BODY.to_string() },
+                    "data-ac-inner-scroll": if endless { "true" } else { "false" },
                     if let Some(act) = activity.clone() {
                         div { class: CHAT_TRACE_ACTIVITY,
                             span { class: CHAT_TRACE_ACTIVITY_LABEL, "{act}" }

@@ -680,6 +680,12 @@ pub(crate) const CHAT_BUBBLE_USER_EDITING: &str = "relative z-[2] w-[min(620px,c
 pub(crate) const CHAT_BUBBLE_USER_TEXT: &str =
     "inline whitespace-pre-wrap [overflow-wrap:break-word] [word-break:normal]";
 
+/// AI 回答正文超高时的内部滚动层（80% 聊天窗口高度，由容器查询单位计算）。
+pub(crate) const CHAT_ANSWER_SCROLL: &str = "ac-chat-answer-scroll";
+
+/// Endless 模式步骤时间线的外层滚动层（查看未停止前累积的所有阶段回答）。
+pub(crate) const CHAT_ENDLESS_SCROLL: &str = "ac-chat-endless-scroll";
+
 /// 助手消息纵向栈（悬停浮现操作行）。
 pub(crate) const CHAT_AI_STACK: &str = "group/ai shrink-0 w-fit max-w-[min(720px,calc(100%-20px))] flex flex-col items-start pb-[1.75rem] -mb-[1.75rem] group-data-[exp=true]/exp:w-full group-data-[exp=true]/exp:max-w-[min(1000px,calc(100%-20px))]";
 

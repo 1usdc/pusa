@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use dioxus::prelude::*;
 use dioxus_free_icons::icons::ld_icons::{
-    LdBox, LdEllipsis, LdEye, LdEyeOff, LdPencil, LdTrash2, LdWifi, LdX,
+    LdBox, LdEllipsis, LdEye, LdEyeOff, LdPencil, LdPlus, LdTrash2, LdWifi, LdX,
 };
 use dioxus_free_icons::Icon;
 use protocol::{LlmApiProvider, LlmCredentialDto, LlmCredentialUpsertBody};
@@ -101,6 +101,7 @@ pub fn ProviderDetailPane(
     let cred_id_delete = cred.id.clone();
     let cred_id_save = cred.id.clone();
     let cred_id_add_enter = cred.id.clone();
+    let cred_id_add_click = cred.id.clone();
     let base_for_test = saved_base.clone();
     let key_for_test = saved_key.clone();
     let label_for_save = saved_label_raw.clone();
@@ -366,27 +367,47 @@ pub fn ProviderDetailPane(
                     span { class: "ac-model-field-label", "模型列表" }
                 }
                 div { class: "ac-model-model-add-row",
-                    input {
-                        r#type: "text",
-                        class: "ac-model-input",
-                        placeholder: "输入模型 ID，回车添加，例如 qwen/qwen3.8-27b",
-                        value: "{model_draft()}",
-                        oninput: move |e| model_draft.set(e.value()),
-                        onkeydown: move |e: KeyboardEvent| {
-                            if e.key() == Key::Enter {
+                    div { class: "ac-model-model-add-field",
+                        input {
+                            r#type: "text",
+                            class: "ac-model-input",
+                            placeholder: "输入模型 ID，回车添加，例如 qwen/qwen3.8-27b",
+                            value: "{model_draft()}",
+                            oninput: move |e| model_draft.set(e.value()),
+                            onkeydown: move |e: KeyboardEvent| {
+                                if e.key() == Key::Enter {
+                                    let id = model_draft().trim().to_string();
+                                    if id.is_empty() {
+                                        return;
+                                    }
+                                    if add_model_pref(&cred_id_add_enter, &id) {
+                                        model_draft.set(String::new());
+                                        model_error.set(None);
+                                        prefs_epoch += 1;
+                                    } else {
+                                        model_error.set(Some("该模型 ID 已存在。".into()));
+                                    }
+                                }
+                            },
+                        }
+                        button {
+                            r#type: "button",
+                            class: "ac-model-model-add-inside",
+                            onclick: move |_| {
                                 let id = model_draft().trim().to_string();
                                 if id.is_empty() {
                                     return;
                                 }
-                                if add_model_pref(&cred_id_add_enter, &id) {
+                                if add_model_pref(&cred_id_add_click, &id) {
                                     model_draft.set(String::new());
                                     model_error.set(None);
                                     prefs_epoch += 1;
                                 } else {
                                     model_error.set(Some("该模型 ID 已存在。".into()));
                                 }
-                            }
-                        },
+                            },
+                            Icon { icon: LdPlus, width: 14, height: 14, fill: "currentColor" }
+                        }
                     }
                 }
                 if let Some(err) = model_error() {

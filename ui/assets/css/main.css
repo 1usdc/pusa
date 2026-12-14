@@ -139,6 +139,21 @@ html[data-theme="dark"] .app-shell-native-frame {
     scrollbar-width: none;
 }
 
+/* 聊天记录窗口作为 80% 高度参照（cqh）；尺寸由 flex 父级决定，容量限制不影响布局 */
+#ac-chat-thread {
+    container-type: size;
+}
+
+/* 单条回答超高 / Endless 未停止前累积回答：限高为聊天窗口 80%，超出后内部上下滚动 */
+.ac-chat-answer-scroll,
+.ac-chat-endless-scroll {
+    max-height: 80cqh;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+}
+
 .premium-card {
     background:
         radial-gradient(78% 58% at 100% 100%,
@@ -2059,6 +2074,43 @@ html[data-theme="dark"] .ac-settings-content-title {
 .ac-model-model-add-row .ac-model-input {
     flex: 1;
     min-width: 0;
+}
+
+.ac-model-model-add-field {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+}
+
+.ac-model-model-add-field .ac-model-input {
+    padding-right: 2.3rem;
+}
+
+/* 模型列表输入框内部右侧的白底 + 图标按钮（边框沿用「...」按钮） */
+.ac-model-model-add-inside {
+    position: absolute;
+    right: 0.35rem;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.7rem;
+    height: 1.7rem;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--primary-color-2);
+    border-radius: 0.55rem;
+    background: #fff;
+    color: #1f2937;
+    cursor: pointer;
+    transition: color 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+}
+
+.ac-model-model-add-inside:hover {
+    border-color: var(--border-color);
+    background: #f3f4f6;
 }
 
 .ac-model-models-empty {

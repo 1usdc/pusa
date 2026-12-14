@@ -204,6 +204,23 @@ h2{margin:12px 0 0;font-size:clamp(26px,3.4vw,40px);line-height:1.2;letter-spaci
 .dl .meta{font-family:var(--mono);font-size:11.5px;color:var(--dim-2);margin:6px 0 18px;min-height:18px}
 .dl .meta em{font-style:normal;color:var(--warm)}
 .dl .btn{margin-top:auto;width:100%}
+.dl .cmd{
+  position:relative;margin-top:auto;
+  padding:13px 12px;border-radius:10px;
+  background:rgba(0,0,0,.36);border:1px solid var(--line-strong);
+  font-family:var(--mono);font-size:11px;line-height:1.7;color:var(--text);
+  white-space:pre-wrap;word-break:break-all;
+}
+.dl .cmd code{display:block;padding-right:54px}
+.cmd-copy{
+  position:absolute;top:8px;right:8px;
+  padding:4px 9px;border-radius:6px;cursor:pointer;
+  font-family:var(--sans);font-size:11px;color:var(--acc);
+  background:var(--acc-soft);border:1px solid rgba(99,230,190,.28);
+  transition:.2s;
+}
+.cmd-copy:hover{background:rgba(99,230,190,.20)}
+.cmd-copy[data-done="1"]{color:var(--dim);border-color:var(--line-strong);background:rgba(255,255,255,.04)}
 .dl .note{margin:10px 0 0;font-size:11.5px;color:var(--dim-2);line-height:1.6}
 .dl .note a{color:var(--dim);border-bottom:1px solid var(--line-strong)}
 .dl-foot{
@@ -424,14 +441,14 @@ footer{padding:48px 0 56px;color:var(--dim-2);font-size:12.5px}
     <div class="sec-head" data-reveal>
       <div class="sec-kicker">Download</div>
       <h2>下载最新版本</h2>
-      <p>安装包从 GitHub Releases 实时读取，点击即取当前最新。需要历史版本？跳转到 Tags 页自行选择。</p>
+      <p>macOS / Windows 安装包从 GitHub Releases 实时读取；Linux 用一行命令一键安装。需要历史版本？跳转到 Tags 页自行选择。</p>
     </div>
 
     <div class="dl-grid" id="dlGrid">
       <!-- 由脚本按平台渲染 -->
       <div class="dl"><div class="dl-top"><h3>macOS</h3></div><p class="meta">读取版本…</p><a class="btn primary" href="https://github.com/1usdc/pusa/releases/latest" aria-disabled="true">读取中</a></div>
       <div class="dl"><div class="dl-top"><h3>Windows</h3></div><p class="meta">读取版本…</p><a class="btn primary" href="https://github.com/1usdc/pusa/releases/latest" aria-disabled="true">读取中</a></div>
-      <div class="dl"><div class="dl-top"><h3>Linux</h3></div><p class="meta">读取版本…</p><a class="btn primary" href="https://github.com/1usdc/pusa/releases/latest" aria-disabled="true">读取中</a></div>
+      <div class="dl"><div class="dl-top"><h3>Linux</h3></div><div class="mono" style="font-size:11.5px;color:var(--dim-2);margin-top:2px">终端一键安装</div><p class="meta">curl 命令 · 无需手动选包</p><div class="cmd"><code id="linuxCmd">curl -fsSL https://raw.githubusercontent.com/1usdc/pusa/main/scripts/server-install.sh | sudo bash -s</code><button type="button" class="cmd-copy" data-copy="linuxCmd" aria-label="复制 Linux 安装命令">复制</button></div><p class="note">在终端执行上面的命令即可一键下载并安装（需要 sudo 权限）。</p></div>
     </div>
 
     <div class="dl-foot">
@@ -520,6 +537,7 @@ footer{padding:48px 0 56px;color:var(--dim-2);font-size:12.5px}
   var TAGS = "https://github.com/" + REPO + "/tags";
   var REL  = "https://github.com/" + REPO + "/releases";
   var LATEST = REL + "/latest";
+  var LINUX_CMD = "curl -fsSL https://raw.githubusercontent.com/1usdc/pusa/main/scripts/server-install.sh | sudo bash -s";
 
   // 离线快照：GitHub API 不可达（限流 / 网络受限）时用，保证按钮始终可用。
   var FALLBACK = {
@@ -543,11 +561,36 @@ footer{padding:48px 0 56px;color:var(--dim-2);font-size:12.5px}
   var PLATFORMS = {
     macos:   { key:"macos",   title:"macOS",   sub:"Apple Silicon", icon:"apple",  match:/macos[^/]*\.dmg$/i },
     windows: { key:"windows", title:"Windows", sub:"x64",           icon:"windows",match:/\.exe$/i },
-    linux:   { key:"linux",   title:"Linux",   sub:"x64",           icon:"linux",  match:/(\.AppImage|\.deb|\.tar\.gz)$/i }
+    linux:   { key:"linux",   title:"Linux",   sub:"终端一键安装",   icon:"linux",  match:/(\.AppImage|\.deb|\.tar\.gz)$/i }
   };
 
   function $(s, el){ return (el||document).querySelector(s); }
   function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+
+  function copyText(text, btn){
+    function done(){
+      if(!btn) return;
+      btn.textContent = "已复制";
+      btn.setAttribute("data-done", "1");
+      setTimeout(function(){ btn.textContent = "复制"; btn.removeAttribute("data-done"); }, 1600);
+    }
+    function fallback(){
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); done(); } catch(e){}
+      document.body.removeChild(ta);
+    }
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else {
+      fallback();
+    }
+  }
 
   function versionOf(tag){ return String(tag||"").replace(/^desktop-v/i,"").replace(/^v/i,""); }
   function fmtSize(bytes){
@@ -613,6 +656,8 @@ footer{padding:48px 0 56px;color:var(--dim-2);font-size:12.5px}
     var grid = $("#dlGrid");
     if(!grid) return;
     var detected = detectPlatform();
+    var heroDl = $("#heroDl");
+    var navCta = $("#navCta");
     var latest = latestRelease(releases);
     var latestVer = latest ? versionOf(latest.tag_name) : "";
 
@@ -623,13 +668,18 @@ footer{padding:48px 0 56px;color:var(--dim-2);font-size:12.5px}
       var rec = (detected === key);
       var btnHtml, meta, note = "";
 
-      if(hit){
+      if(key === "linux"){
+        meta = "curl 命令 · 无需手动选包";
+        btnHtml = '<div class="cmd">' +
+                    '<code id="linuxCmd">' + esc(LINUX_CMD) + '</code>' +
+                    '<button type="button" class="cmd-copy" data-copy="linuxCmd" aria-label="复制 Linux 安装命令">复制</button>' +
+                  '</div>';
+        note = "在终端执行上面的命令即可一键下载并安装（需要 sudo 权限）。";
+      } else if(hit){
         var size = fmtSize(hit.asset.size);
-        var ext = key === "macos" ? ".dmg" : (key === "windows" ? ".exe" : "安装包");
+        var ext = key === "macos" ? ".dmg" : ".exe";
         meta = "v" + esc(hit.version) + " · " + esc(ext) + (size ? " · " + size : "");
-        var label = key === "macos"
-          ? "下载 .dmg"
-          : (key === "windows" ? "下载 .exe" : "下载安装包");
+        var label = key === "macos" ? "下载 .dmg" : "下载 .exe";
         btnHtml = '<a class="btn ' + (rec ? "primary" : "") + '" href="' + esc(hit.asset.browser_download_url) +
                   '" rel="noopener" data-dl="' + esc(hit.asset.name) + '">' +
                   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/></svg>' +
@@ -639,9 +689,8 @@ footer{padding:48px 0 56px;color:var(--dim-2);font-size:12.5px}
           note = "当前平台上最新可用的是 v" + esc(hit.version) + "；最新版本 " + esc(latestVer) + " 仅提供 macOS 包，更多见 <a href=\"" + TAGS + "\" target=\"_blank\" rel=\"noopener\">GitHub Tags</a>。";
         }
       } else {
-        meta = key === "linux" ? "暂未提供安装包" : "暂未提供";
+        meta = "暂未提供";
         btnHtml = '<a class="btn" href="' + TAGS + '" target="_blank" rel="noopener">查看 GitHub Tags</a>';
-        if(key === "linux") note = "目前仅发布 macOS 与 Windows 包；需要 Linux 版可以到仓库提 Issue。";
       }
 
       var badge = rec ? '<span class="rec">当前设备</span>' : "";
@@ -656,26 +705,41 @@ footer{padding:48px 0 56px;color:var(--dim-2);font-size:12.5px}
     grid.innerHTML = html;
 
     // 顶部按钮同步：按当前设备给直链；该平台没有包时退回 macOS 包，文案跟随实际平台。
-    var heroKey = (detected === "windows" || detected === "macos" || detected === "linux") ? detected : "macos";
+    var heroKey = (detected === "windows" || detected === "macos") ? detected : "macos";
     var heroHit = pickAsset(releases, heroKey);
     if(!heroHit && heroKey !== "macos"){
       heroKey = "macos";
       heroHit = pickAsset(releases, "macos");
     }
-    var heroDl = $("#heroDl");
     if(heroDl && heroHit){
       heroDl.href = heroHit.asset.browser_download_url;
       heroDl.removeAttribute("target");
       heroDl.removeAttribute("rel");
-      var heroName = heroKey === "windows" ? "Windows" : (heroKey === "linux" ? "Linux" : "macOS");
+      var heroName = heroKey === "windows" ? "Windows" : "macOS";
       var txt = $("span", heroDl);
       if(txt) txt.textContent = "下载 " + heroName + " 版 · v" + heroHit.version;
     }
-    var navCta = $("#navCta");
     if(navCta && heroHit){
       navCta.href = heroHit.asset.browser_download_url;
       navCta.removeAttribute("target");
       navCta.textContent = "下载 v" + heroHit.version;
+    }
+
+    // Linux 不走安装包直链，顶部按钮改为引导到安装命令
+    if(detected === "linux"){
+      if(heroDl){
+        heroDl.href = "#download";
+        heroDl.removeAttribute("target");
+        heroDl.removeAttribute("rel");
+        var heroTxt = $("span", heroDl);
+        if(heroTxt) heroTxt.textContent = "查看 Linux 一键安装命令";
+      }
+      if(navCta){
+        navCta.href = "#download";
+        navCta.removeAttribute("target");
+        navCta.removeAttribute("rel");
+        navCta.textContent = "一键安装";
+      }
     }
 
     // 版本徽标 + 年份
@@ -688,7 +752,7 @@ footer{padding:48px 0 56px;color:var(--dim-2);font-size:12.5px}
     var srcNote = $("#srcNote");
     if(srcNote){
       srcNote.innerHTML = opts && opts.fallback
-        ? 'GitHub API 暂时不可达（限流或网络受限），已回退到本地快照：v' + esc(latestVer) + '。按钮仍指向 GitHub Releases。'
+        ? 'GitHub API 暂时不可达（限流或网络受限），已回退到本地快照：v' + esc(latestVer) + '。安装包按钮仍指向 GitHub Releases，Linux 安装命令不受影响。'
         : '版本与体积实时读取自 GitHub Releases API · 最近更新 ' + fmtDate(latest && latest.published_at);
     }
   }
@@ -754,6 +818,18 @@ footer{padding:48px 0 56px;color:var(--dim-2);font-size:12.5px}
       clearTimeout(timer);
       if(!cached) apply(FALLBACK.releases, true);
     });
+
+  // ---- 安装命令复制 ----
+  (function(){
+    var grid = $("#dlGrid");
+    if(!grid) return;
+    grid.addEventListener("click", function(e){
+      var btn = e.target && e.target.closest && e.target.closest(".cmd-copy");
+      if(!btn) return;
+      var code = document.getElementById(btn.getAttribute("data-copy"));
+      copyText(code ? code.textContent : LINUX_CMD, btn);
+    });
+  })();
 
   // ---- 滚动渐显 ----
   var items = [].slice.call(document.querySelectorAll("[data-reveal]"));
