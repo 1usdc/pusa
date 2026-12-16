@@ -2,3 +2,6 @@
 ui/assets/css/styles.css linguist-generated=true
 patches/blitz-dom-0.2.4/assets/default.css linguist-vendored=true
 ui/assets/terminal/xterm.css linguist-vendored=true
+
+# bash 脚本一律 LF：Windows 下经 WSL / Git Bash 执行，CRLF 会让 `set -euo pipefail` 等直接解析失败
+*.sh text eol=lf

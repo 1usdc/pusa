@@ -1,0 +1,26 @@
+{
+  "name": "ain-api",
+  "private": true,
+  "description": "AI-N 中转站权限系统：Cloudflare Workers API + Pages 管理后台",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init": "wrangler d1 execute ain-db --file=schema.sql",
+    "db:init:remote": "wrangler d1 execute ain-db --remote --file=schema.sql",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "hono": "^4.6.0",
+    "viem": "^2.21.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251008.0",
+    "typescript": "^5.6.0",
+    "wrangler": "^4.0.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261208.1": true
+  }
+}

@@ -43,8 +43,11 @@ pub(crate) struct InternalManifest {
     pub runtime: String,        // 解释器，如 "python3"
     #[serde(default)]
     pub daemon_args: Vec<String>, // daemon 启动参数
+    // 下面两个字段只做 manifest 解析与文档化，暂未被服务端消费（健康检查在 UI 侧轮询）。
+    #[allow(dead_code)]
     #[serde(default)]
     pub health_check: String,   // 健康检查 URL，如 "http://127.0.0.1:18270/health"
+    #[allow(dead_code)]
     #[serde(default)]
     pub icon_url: String,
     /// 经 Pusa 同源代理访问的内部服务声明。
@@ -567,7 +570,6 @@ pub fn log_scan(root: &Path, count: usize) {
 /// 单个 daemon 进程的跟踪信息。
 pub struct DaemonEntry {
     pub child: Child,
-    pub id: String,
     pub port: Option<u16>,
     pub started_at: u64, // unix secs
     pub log_path: PathBuf,
@@ -716,7 +718,6 @@ impl PluginDaemonManager {
             id.clone(),
             DaemonEntry {
                 child,
-                id: id.clone(),
                 port,
                 started_at,
                 log_path: log_path.clone(),
@@ -763,7 +764,6 @@ impl PluginDaemonManager {
 
         if !running {
             // 进程已退出，清理掉
-            let id = plugin_id.to_string();
             let port = entry.port;
             entries.remove(plugin_id);
             Some(DaemonStatus {

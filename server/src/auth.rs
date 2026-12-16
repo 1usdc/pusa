@@ -12,7 +12,6 @@ use protocol::{UserDto, UserRole, ALL_TOOLS, DEFAULT_USER_TOOLS};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -379,6 +378,7 @@ impl UserStore {
 fn write_secret(path: &Path, content: &[u8]) -> anyhow::Result<()> {
     #[cfg(unix)]
     {
+        use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create(true).truncate(true).mode(0o600);

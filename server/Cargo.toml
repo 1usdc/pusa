@@ -8,7 +8,6 @@ description = "Thin HTTP + SSE API for claw-rs Web"
 anyhow = "1"
 argon2 = "0.5"
 rand = "0.8"
-sha2 = "0.10"
 hex = "0.4"
 base64 = "0.22"
 protocol = { path = "../protocol" }

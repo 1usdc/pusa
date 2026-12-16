@@ -7,6 +7,8 @@
 # just release-windows-merge  # 合并发布 Windows 桌面应用资产
 # just server           # 本地跑服务端 + Caddy（API http://127.0.0.1:8500）
 # just web              # 本地跑 WASM 前端（dx serve），默认连 server
+# just ain           # 本机 WebView 预览（自动启 server + 手机尺寸窗口）
+# just ain android   # 打包 Android APK；just ain ios 仅 macOS + Xcode；auto=macOS 双打
 # just build-server     # 构建服务端产物（默认强制重编译；NO_FORCE=1 可复用 Cargo 缓存）
 # just docker-publish   # 一键构建 + 推送镜像到 Docker Hub（amd64+arm64 多架构）
 # just deploy-ssh       # 一键部署到服务器（本地构建 → 传镜像 tar → ssh 起容器；零基础也能跑）
@@ -38,18 +40,44 @@ tailwind-watch:
     npm install --no-audit --no-fund --silent
     npx tailwindcss -i ui/assets/css/app.css -o ui/assets/css/styles.css --watch
 
-# LAN=1 just web 局域网访问（依赖 bash；Windows 需 Git Bash 在 PATH）
+# LAN=1 just web 局域网访问（unix 走 nginx 同源反代；Windows 走 dx serve + 开发跨域）
 [unix]
 web:
     bash scripts/web.sh
 
-# Agent API；Web 默认连 http://127.0.0.1:8500（依赖 bash）
-[unix]
-server:
-    bash scripts/server.sh
+# Windows：无需 Docker/nginx；dx serve :8081，前端直连 API :8500（PUSA_DEV_CORS_ANY=1）
+[windows]
+web:
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\web.ps1
 
-# 清空 data/（请先停服务；依赖 bash）
+# 移动端：原生 Dioxus 界面（登录 + 会话 + 聊天），服务器地址在 App 内填写
+#   preview —— 本机预览：自动启 server（带跨域）+ 手机尺寸窗口（390×844）
+#   android —— 打包 APK（本机 Android SDK + NDK）
+#   ios     —— 打包 IPA（仅 macOS + Xcode）
+#   auto    —— macOS 双打，其它只打 Android
 [unix]
+ain platform="preview":
+    @if [ "{{platform}}" = "preview" ]; then \
+        PUSA_DEV_CORS_ANY=1 bash -c 'curl -sf http://127.0.0.1:8500/health >/dev/null 2>&1 || { echo "启 server…"; cargo run -p server & }; for i in $(seq 1 30); do curl -sf http://127.0.0.1:8500/health >/dev/null 2>&1 && break; sleep 0.5; done'; \
+        cargo run -p ain --features preview-desktop; \
+    else \
+        bash scripts/ain.sh "{{platform}}"; \
+    fi
+
+[windows]
+ain platform="preview":
+    @if ("{{platform}}" -eq "preview") { \
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\ain-preview.ps1 \
+    } else { \
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\ain.ps1 "{{platform}}" \
+    }
+
+# RUST_LOG=debug just server 可调日志级别（缺省 info，由 server 内部兜底）
+# Agent API（SQLite + SSE）；Web 默认连 http://127.0.0.1:8500
+server:
+    cargo run -p server
+
+# 清空 data/（请先停服务；Windows 经 bash/WSL 执行同一脚本）
 db-clear:
     bash scripts/db-clear.sh
 
@@ -64,14 +92,14 @@ pusa-core:
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\pusa-core-pack.ps1
 
 # 打包 Linux 产物（本机 Linux 直编；macOS 自动走 Docker）→ vendor/pusa-core/<triple>/libpusa_core.so
-[unix]
+# Windows 经 bash/WSL 执行
 pusa-core-linux target="x86_64-unknown-linux-gnu":
     bash scripts/pusa-core-pack-linux.sh {{target}}
 
 # 服务器发版：先打 Linux 核心，再构建 web 前端 + server，产物在 dist/server/
 # just build-server        默认 full：清缓存全量重编
 # just build-server fast   保留 Cargo 缓存 + sccache + [profile.release-fast]
-[unix]
+# Windows 经 bash/WSL 执行（需 Docker Desktop）
 build-server mode="full":
     bash scripts/build-server.sh {{mode}}
 
@@ -80,9 +108,13 @@ build-server mode="full":
 docker-build:
     PUSH=0 bash scripts/docker-publish.sh
 
+# Windows：PowerShell 不支持 `PUSH=0 cmd` 前缀，改成先设环境变量
+[windows]
+docker-build:
+    $env:PUSH = '0'; bash scripts/docker-publish.sh
+
 # 构建并推送镜像到 Docker Hub：TAG= / PLATFORM= / DOCKERHUB_NAMESPACE= 可覆盖
-# 先 docker login，再 just docker-publish
-[unix]
+# 先 docker login，再 just docker-publish；Windows 经 bash/WSL 执行
 docker-publish:
     bash scripts/docker-publish.sh
 
@@ -95,13 +127,13 @@ docker-publish:
 # just deploy-ssh fast                        # deploy + fast 构建（保留缓存 + sccache）
 # SKIP_BUILD=1 just deploy-ssh                 # 强制复用 dist/server，只重打镜像传过去
 # 本地构建 → 传镜像 tar → ssh 控制启动（不经过 Docker Hub）
-[unix]
+# Windows 经 bash/WSL 执行（WSL 里需可用的 ssh/scp；Docker 走 Docker Desktop 集成）
 deploy-ssh action="deploy" mode="full":
     bash scripts/deploy-ssh.sh {{ if action == "fast" { "deploy" } else { action } }} {{ if action == "fast" { "fast" } else { mode } }}
 
 # 预构建 Rust 构建镜像（带 pkg-config/libssl-dev），避免每次 build-server 都 apt-get
 # 之后：PUSA_BUILD_IMAGE=pusa-rust-builder:1.96 just build-server
-[unix]
+# Windows 经 bash/WSL 执行
 builder-image:
     bash scripts/builder-image.sh
 

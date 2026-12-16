@@ -235,9 +235,22 @@ async fn main() -> anyhow::Result<()> {
         "claw-rs-api-server starting"
     );
 
-    let cors = CorsLayer::new()
-        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
-        .allow_headers(Any);
+    // 本机开发专用：Windows 上没有 nginx 同源反代时，浏览器页面（dx serve :8081）
+    // 直连 API（:8500）属于跨域，需要放行任意 Origin；生产环境切勿开启。
+    let dev_cors_any = std::env::var("PUSA_DEV_CORS_ANY")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let cors = if dev_cors_any {
+        warn!("PUSA_DEV_CORS_ANY 已开启：允许任意来源跨域，仅限本机开发！");
+        CorsLayer::new()
+            .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
+            .allow_headers(Any)
+            .allow_origin(Any)
+    } else {
+        CorsLayer::new()
+            .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
+            .allow_headers(Any)
+    };
 
     let app = Router::new()
         .route("/health", get(health))
@@ -976,7 +989,7 @@ async fn plugin_daemon_start(
     Path(id): Path<String>,
     req: Request,
 ) -> Result<Json<plugins::DaemonStatus>, Response> {
-    let (user, role) = resolve_user(&state.hub, &req).map_err(|e| {
+    let (_, role) = resolve_user(&state.hub, &req).map_err(|e| {
         (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": e}))).into_response()
     })?;
     if !role.is_admin() {
@@ -1003,7 +1016,7 @@ async fn plugin_daemon_stop(
     Path(id): Path<String>,
     req: Request,
 ) -> Result<Json<plugins::DaemonStatus>, Response> {
-    let (user, role) = resolve_user(&state.hub, &req).map_err(|e| {
+    let (_, role) = resolve_user(&state.hub, &req).map_err(|e| {
         (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": e}))).into_response()
     })?;
     if !role.is_admin() {
@@ -1027,7 +1040,7 @@ async fn plugin_daemon_status(
     Path(id): Path<String>,
     req: Request,
 ) -> Result<Json<plugins::DaemonStatus>, Response> {
-    let (user, role) = resolve_user(&state.hub, &req).map_err(|e| {
+    let (_, role) = resolve_user(&state.hub, &req).map_err(|e| {
         (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": e}))).into_response()
     })?;
     if !role.is_admin() {
@@ -1066,7 +1079,7 @@ async fn plugin_daemon_logs(
     Query(q): Query<DaemonLogsQuery>,
     req: Request,
 ) -> Result<Json<serde_json::Value>, Response> {
-    let (user, role) = resolve_user(&state.hub, &req).map_err(|e| {
+    let (_, role) = resolve_user(&state.hub, &req).map_err(|e| {
         (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": e}))).into_response()
     })?;
     if !role.is_admin() {

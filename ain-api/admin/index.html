@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI-N 管理后台</title>
+<style>
+  :root { --bg:#0e0e10; --panel:#18181b; --border:#2a2a2e; --text:#f4f4f5; --muted:#a1a1aa; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.6 -apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif; }
+  a { color:var(--muted); }
+  .wrap { max-width:1080px; margin:0 auto; padding:24px 20px 60px; }
+  header { display:flex; align-items:center; gap:12px; padding:8px 0 20px; }
+  header h1 { font-size:18px; margin:0; flex:1; }
+  header button { display:none; }
+  header.authed button { display:inline-block; }
+  input, select { padding:9px 12px; border-radius:8px; border:1px solid var(--border); background:var(--bg); color:var(--text); font-size:14px; outline:none; }
+  input:focus { border-color:#52525b; }
+  /* 覆盖浏览器自动填充的白底样式，保持暗色主题 */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  select:-webkit-autofill {
+    -webkit-text-fill-color: var(--text);
+    -webkit-box-shadow: 0 0 0 1000px var(--bg) inset;
+    box-shadow: 0 0 0 1000px var(--bg) inset;
+    caret-color: var(--text);
+    transition: background-color 9999s ease-in-out 0s;
+  }
+  button { padding:9px 16px; border-radius:8px; border:0; background:#fff; color:#0e0e10; font-size:14px; font-weight:600; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--muted); border:1px solid var(--border); font-weight:400; }
+  button.danger { background:transparent; color:#f87171; border:1px solid var(--border); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  table { width:100%; border-collapse:collapse; margin-top:12px; }
+  th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--border); font-size:13px; vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:20px; margin-top:16px; }
+  .card h2 { font-size:15px; margin:0 0 12px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  .row input, .row select { flex:1; min-width:120px; }
+  .muted { color:var(--muted); font-size:12px; }
+  .pill { display:inline-block; padding:2px 10px; border-radius:99px; border:1px solid var(--border); color:var(--muted); font-size:12px; }
+  .pill.on { color:#fff; border-color:#52525b; }
+  section { display:none; } section.active { display:block; }
+  /* 左侧导航栏布局 */
+  #main { display:flex; gap:24px; align-items:flex-start; margin-top:4px; }
+  .sidebar { width:180px; flex-shrink:0; position:sticky; top:24px; display:flex; flex-direction:column; gap:18px; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:18px 12px; transition:width .2s; }
+  .brand-row { display:flex; align-items:flex-start; justify-content:space-between; gap:4px; }
+  .collapse-btn { padding:2px 8px; font-size:14px; line-height:1.4; flex-shrink:0; }
+  .sidebar .brand { font-size:16px; font-weight:700; padding:0 8px; }
+  .sidebar .brand span { display:block; font-size:12px; color:var(--muted); font-weight:400; }
+  .nav { display:flex; flex-direction:column; gap:4px; }
+  .nav button { background:transparent; color:var(--muted); border:0; border-radius:8px; font-weight:500; padding:10px 12px; text-align:left; width:100%; }
+  .nav button:hover { color:var(--text); background:#1f1f23; }
+  .nav button.active { color:#fff; background:#26262b; }
+  .nav button i, .logout i { font-style:normal; display:none; }
+  .sidebar-foot { margin-top:auto; display:flex; flex-direction:column; gap:8px; }
+  .me-email { font-size:12px; color:var(--muted); word-break:break-all; padding:0 8px; }
+  /* 折叠态：只留单字图标 */
+  .sidebar.collapsed { width:60px; padding:18px 8px; }
+  .sidebar.collapsed .brand, .sidebar.collapsed .nav span, .sidebar.collapsed .logout span, .sidebar.collapsed .me-email { display:none; }
+  .sidebar.collapsed .brand-row { justify-content:center; }
+  .sidebar.collapsed .nav button { text-align:center; padding:10px 4px; }
+  .sidebar.collapsed .nav button i, .sidebar.collapsed .logout i { display:inline; }
+  .sidebar.collapsed .logout { padding:9px 4px; }
+  .content { flex:1; min-width:0; }
+  @media (max-width:820px) {
+    #main { flex-direction:column; }
+    .sidebar, .sidebar.collapsed { width:100%; position:static; flex-direction:row; align-items:center; padding:10px 12px; gap:10px; }
+    .nav { flex-direction:row; flex:1; }
+    .nav button, .sidebar.collapsed .nav button { width:auto; text-align:center; }
+    .sidebar .brand span { display:none; }
+    .sidebar-foot { margin-top:0; }
+    .collapse-btn, .me-email { display:none; }
+    /* 窄屏横排时忽略折叠态 */
+    .sidebar.collapsed .brand, .sidebar.collapsed .nav span, .sidebar.collapsed .logout span { display:block; }
+    .sidebar.collapsed .nav button i, .sidebar.collapsed .logout i { display:none; }
+  }
+  #login { max-width:380px; margin:12vh auto 0; }
+  #toast { position:fixed; left:50%; bottom:28px; transform:translateX(-50%); background:var(--panel); border:1px solid var(--border); color:var(--text); padding:10px 18px; border-radius:10px; opacity:0; transition:.25s; pointer-events:none; z-index:9; }
+  #toast.show { opacity:1; }
+  dialog { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:14px; padding:22px; width:min(440px,92vw); }
+  dialog::backdrop { background:rgba(0,0,0,.65); }
+  dialog .row { margin-top:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header id="hdr">
+    <h1>AI-N 管理后台</h1>
+    <button class="ghost" onclick="logout()">退出</button>
+  </header>
+
+  <!-- 登录（标准 form：密码框需在 form 内，消除 Chromium 警告并支持密码管理器） -->
+  <form id="login" class="card" onsubmit="event.preventDefault();doLogin()">
+    <h2>管理员登录</h2>
+    <div class="row"><input id="li-email" name="username" type="email" placeholder="邮箱" autocomplete="username" required></div>
+    <div class="row"><input id="li-pass" name="password" type="password" placeholder="密码" autocomplete="current-password" required></div>
+    <div class="row"><button type="submit" style="width:100%">登录</button></div>
+    <p class="muted">管理员邮箱（ADMIN_EMAILS 名单内）+ 主密码（ADMIN_PASSWORD）登录。</p>
+  </form>
+
+  <div id="main" style="display:none">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand-row">
+        <div class="brand">AI-N<span>管理后台</span></div>
+        <button class="ghost collapse-btn" id="collapse-btn" onclick="toggleNav()" title="折叠 / 展开">«</button>
+      </div>
+      <nav class="nav">
+        <button class="active" data-tab="providers" onclick="tab(this)"><i>供</i><span>供应商</span></button>
+        <button data-tab="users" onclick="tab(this)"><i>权</i><span>用户权限</span></button>
+        <button data-tab="userinfo" onclick="tab(this)"><i>户</i><span>用户信息</span></button>
+        <button data-tab="usage" onclick="tab(this)"><i>量</i><span>用量</span></button>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="me-email" id="me-email"></div>
+        <button class="ghost logout" onclick="logout()"><i>⏻</i><span>退出登录</span></button>
+      </div>
+    </aside>
+    <div class="content">
+
+    <!-- 供应商管理 -->
+    <section id="s-providers" class="active">
+      <form class="card" onsubmit="event.preventDefault();addProvider()">
+        <h2>接入 AI 中转站</h2>
+        <div class="row">
+          <input id="p-name" placeholder="名称，如：中转站 A" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore>
+          <input id="p-url" placeholder="Base URL，如 https://relay.example.com/v1" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore>
+        </div>
+        <div class="row">
+          <input id="p-key" type="password" placeholder="API Key" autocomplete="new-password" data-lpignore="true" data-1p-ignore data-bwignore>
+          <select id="p-format" style="max-width:260px">
+            <option value="openai">OpenAI 兼容（/chat/completions）</option>
+            <option value="anthropic">Anthropic（/messages）</option>
+          </select>
+        </div>
+        <div class="row">
+          <input id="p-models" placeholder="模型（可选，逗号分隔；留空自动从供应商拉取）">
+        </div>
+        <div class="row"><button type="submit">添加供应商</button></div>
+      </form>
+      <table id="t-providers"><thead>
+        <tr><th>名称</th><th>Base URL</th><th>API 格式</th><th>模型</th><th>状态</th><th></th></tr>
+      </thead><tbody></tbody></table>
+    </section>
+
+    <!-- 用户权限 -->
+    <section id="s-users">
+      <div class="card row">
+        <input id="u-q" placeholder="搜索邮箱 / 昵称" onkeydown="if(event.key==='Enter')loadUsers()">
+        <button class="ghost" onclick="loadUsers()">搜索</button>
+      </div>
+      <table id="t-users"><thead>
+        <tr><th>用户</th><th>角色</th><th>每日配额</th><th>授权</th><th>状态</th><th></th></tr>
+      </thead><tbody></tbody></table>
+    </section>
+
+    <!-- 用户信息 -->
+    <section id="s-userinfo">
+      <div class="card row">
+        <input id="ui-q" placeholder="搜索邮箱 / 昵称 / 钱包地址" onkeydown="if(event.key==='Enter')loadUserInfo()">
+        <button class="ghost" onclick="loadUserInfo()">搜索</button>
+        <span class="muted" id="ui-total" style="margin-left:auto"></span>
+      </div>
+      <table id="t-userinfo"><thead>
+        <tr><th>用户</th><th>登录方式</th><th>角色</th><th>注册时间</th><th>累计 Token</th><th>最近使用</th><th>状态</th></tr>
+      </thead><tbody></tbody></table>
+    </section>
+
+    <!-- 用量 -->
+    <section id="s-usage">
+      <div class="card row">
+        <input id="u-day" type="date" onchange="loadUsage()">
+        <button class="ghost" onclick="loadUsage()">刷新</button>
+      </div>
+      <table id="t-usage"><thead>
+        <tr><th>用户</th><th>供应商</th><th>Token</th><th>请求数</th></tr>
+      </thead><tbody></tbody></table>
+    </section>
+    </div><!-- /.content -->
+  </div>
+</div>
+
+<!-- 授权弹窗 -->
+<dialog id="dlg">
+  <h2 style="font-size:15px;margin:0 0 4px">供应商授权</h2>
+  <p class="muted" id="dlg-user"></p>
+  <div class="row"><select id="dlg-provider"></select></div>
+  <div class="row"><input id="dlg-limit" type="number" placeholder="供应商级每日限额（留空用用户默认）"></div>
+  <div class="row">
+    <button onclick="grant()">授权</button>
+    <button class="ghost" onclick="dlg.close()">取消</button>
+  </div>
+  <div id="dlg-list" style="margin-top:14px"></div>
+</dialog>
+
+<!-- API Key 轮换弹窗 -->
+<dialog id="dlg-keys">
+  <h2 style="font-size:15px;margin:0 0 4px">API Key 轮换</h2>
+  <p class="muted" id="keys-title"></p>
+  <div id="keys-list" style="margin-top:10px"></div>
+  <form onsubmit="event.preventDefault();addKey()" style="margin-top:12px">
+    <div class="row"><input id="k-new" placeholder="新的 API Key" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore></div>
+    <div class="row">
+      <button type="submit">添加 Key</button>
+      <button type="button" class="ghost" onclick="document.getElementById('dlg-keys').close()">关闭</button>
+    </div>
+  </form>
+  <p class="muted" style="margin-top:10px">请求失败（401 / 402 / 403 / 429）时自动切换到下一个 Key，失败 Key 冷却 60 秒。</p>
+</dialog>
+
+<div id="toast"></div>
+
+<script>
+// API 地址：Pages 独立域（*.pages.dev）指向 Worker；其余（本地 dev / 同域部署）用当前源
+const API = location.hostname.endsWith('.pages.dev')
+  ? 'https://ain-api.17ai.workers.dev'
+  : location.origin;
+let TOKEN = localStorage.getItem('ain_admin_token') || '';
+let USERS = [], PROVIDERS = [];
+
+// id 含连字符不会自动成为合法 JS 全局变量，统一用 $ 取元素
+const $ = (id) => document.getElementById(id);
+
+const h = (o) => ({ 'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json', ...o });
+const toast = (m) => { const t = document.getElementById('toast'); t.textContent = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2200); };
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
+
+async function api(path, opt = {}) {
+  const r = await fetch(API + path, { ...opt, headers: h(opt.body ? {} : {}) , body: opt.body ? JSON.stringify(opt.body) : undefined });
+  if (r.status === 401) { logout(); throw new Error('登录已过期'); }
+  const j = await r.json();
+  if (!r.ok) throw new Error(j?.error?.message || r.status);
+  return j;
+}
+
+// ── 登录 ──
+async function doLogin() {
+  try {
+    const r = await fetch(API + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: $('li-email').value.trim(), password: $('li-pass').value }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j?.error?.message || '登录失败');
+    if (j.user.role !== 'admin') throw new Error('该账号不是管理员');
+    TOKEN = j.token; localStorage.setItem('ain_admin_token', TOKEN);
+    localStorage.setItem('ain_admin_email', j.user.email || '');
+    boot();
+  } catch (e) { toast(e.message); }
+}
+function logout() { TOKEN = ''; localStorage.removeItem('ain_admin_token'); location.reload(); }
+
+function boot() {
+  login.style.display = 'none'; main.style.display = ''; hdr.style.display = 'none'; // 品牌与退出移到左侧导航栏
+  $('me-email').textContent = localStorage.getItem('ain_admin_email') || '';
+  api('/v1/me').then(j => { // 刷新当前登录用户邮箱
+    $('me-email').textContent = j.user.email || '';
+    localStorage.setItem('ain_admin_email', j.user.email || '');
+  }).catch(() => {});
+  loadProviders(); loadUsers(); loadUserInfo(); $('u-day').valueAsDate = new Date(); loadUsage();
+}
+
+// ── 侧边栏折叠 ──
+function toggleNav() {
+  const collapsed = $('sidebar').classList.toggle('collapsed');
+  localStorage.setItem('ain_admin_nav', collapsed ? '1' : '');
+  $('collapse-btn').textContent = collapsed ? '»' : '«';
+}
+if (localStorage.getItem('ain_admin_nav') === '1') {
+  $('sidebar').classList.add('collapsed');
+  $('collapse-btn').textContent = '»';
+}
+
+// ── Tab ──
+function tab(btn) {
+  document.querySelectorAll('.nav button').forEach(b => b.classList.toggle('active', b === btn));
+  document.querySelectorAll('section').forEach(s => s.classList.remove('active'));
+  document.getElementById('s-' + btn.dataset.tab).classList.add('active');
+}
+
+// ── 供应商 ──
+async function loadProviders() {
+  try {
+    PROVIDERS = (await api('/admin/providers')).providers;
+    document.querySelector('#t-providers tbody').innerHTML = PROVIDERS.map(p => `
+      <tr>
+        <td>${esc(p.name)}<div class="muted">${esc(p.key_mask)}</div></td>
+        <td class="muted">${esc(p.base_url)}</td>
+        <td><span class="pill">${p.api_format === 'anthropic' ? 'Anthropic' : 'OpenAI'}</span></td>
+        <td class="muted">${p.models.map(esc).join('<br>') || '—'}</td>
+        <td><span class="pill ${p.enabled ? 'on' : ''}">${p.enabled ? '启用' : '停用'}</span>${p.is_public ? ' <span class="pill on">公开</span>' : ''}</td>
+        <td>
+          <button class="ghost" onclick="openKeys('${p.id}')">Key ${p.key_count}</button>
+          <button class="ghost" onclick="toggleProvider('${p.id}', ${!p.enabled})">${p.enabled ? '停用' : '启用'}</button>
+          <button class="ghost" onclick="togglePublic('${p.id}', ${!p.is_public})" title="公开后所有用户（含访客）无需授权即可使用">${p.is_public ? '取消公开' : '公开'}</button>
+          <button class="danger" onclick="delProvider('${p.id}')">删除</button>
+        </td>
+      </tr>`).join('') || '<tr><td colspan="6" class="muted">暂无供应商</td></tr>';
+  } catch (e) { toast(e.message); }
+}
+async function addProvider() {
+  const name = $('p-name').value.trim();
+  let base_url = $('p-url').value.trim();
+  const api_key = $('p-key').value.trim();
+  // 前端规范化：自动补 https:// 前缀，避免后端 400
+  if (base_url && !/^https?:\/\//.test(base_url)) base_url = 'https://' + base_url;
+  if (!name || !base_url || !api_key) { toast('请填写名称、Base URL 和 API Key'); return; }
+  const models = $('p-models').value.split(',').map(s => s.trim()).filter(Boolean);
+  try {
+    await api('/admin/providers', { method: 'POST', body: {
+      name, base_url, api_key,
+      api_format: $('p-format').value,
+      models } });
+    ['p-name','p-url','p-key','p-models'].forEach(id => document.getElementById(id).value = '');
+    toast('已添加' + (models.length ? '' : '（模型列表已自动拉取）')); loadProviders();
+  } catch (e) { toast(e.message); }
+}
+async function toggleProvider(id, enabled) { try { await api('/admin/providers/' + id, { method: 'PATCH', body: { enabled } }); loadProviders(); } catch (e) { toast(e.message); } }
+async function togglePublic(id, is_public) { try { await api('/admin/providers/' + id, { method: 'PATCH', body: { is_public } }); loadProviders(); } catch (e) { toast(e.message); } }
+async function delProvider(id) { if (!confirm('删除该供应商会同时撤销所有用户授权，确认？')) return; try { await api('/admin/providers/' + id, { method: 'DELETE' }); loadProviders(); } catch (e) { toast(e.message); } }
+
+// ── 供应商 API Key 轮换 ──
+let keysPid = '';
+async function openKeys(pid) {
+  keysPid = pid;
+  const p = PROVIDERS.find(x => x.id === pid);
+  $('keys-title').textContent = `${p?.name ?? ''}（共 ${p?.key_count ?? 0} 个 Key，按轮换依次使用）`;
+  $('k-new').value = '';
+  $('dlg-keys').showModal();
+  loadKeys();
+}
+async function loadKeys() {
+  try {
+    const { keys } = await api(`/admin/providers/${keysPid}/keys`);
+    $('keys-list').innerHTML = keys.map(k => `
+      <div class="row" style="justify-content:space-between">
+        <span>${esc(k.mask)}
+          ${k.id === 'primary' ? '<span class="pill on">主</span>' : ''}
+          ${k.enabled ? '' : '<span class="pill">已停用</span>'}
+          ${k.cooling ? '<span class="pill">冷却中</span>' : ''}
+          ${k.fail_count ? `<span class="muted">失败 ${k.fail_count} 次</span>` : ''}
+        </span>
+        <span>
+          ${k.id === 'primary' ? '' : `<button class="ghost" onclick="toggleKey('${k.id}', ${!k.enabled})">${k.enabled ? '停用' : '启用'}</button>`}
+          <button class="danger" onclick="delKey('${k.id}')">删除</button>
+        </span>
+      </div>`).join('') || '<p class="muted">暂无 Key</p>';
+  } catch (e) { toast(e.message); }
+}
+async function addKey() {
+  const api_key = $('k-new').value.trim();
+  if (!api_key) { toast('请填写 API Key'); return; }
+  try {
+    await api(`/admin/providers/${keysPid}/keys`, { method: 'POST', body: { api_key } });
+    $('k-new').value = '';
+    toast('已添加 Key');
+    await loadKeys(); loadProviders();
+  } catch (e) { toast(e.message); }
+}
+async function toggleKey(id, enabled) {
+  try { await api(`/admin/providers/${keysPid}/keys/${id}`, { method: 'PATCH', body: { enabled } }); loadKeys(); } catch (e) { toast(e.message); }
+}
+async function delKey(id) {
+  if (!confirm(id === 'primary' ? '删除主 Key 后会用下一个 Key 顶上，确认？' : '删除该 Key？')) return;
+  try { await api(`/admin/providers/${keysPid}/keys/${id}`, { method: 'DELETE' }); toast('已删除'); await loadKeys(); loadProviders(); } catch (e) { toast(e.message); }
+}
+
+// ── 用户 ──
+async function loadUsers() {
+  try {
+    const q = document.getElementById('u-q').value.trim();
+    USERS = (await api('/admin/users' + (q ? '?q=' + encodeURIComponent(q) : ''))).users;
+    document.querySelector('#t-users tbody').innerHTML = USERS.map(u => `
+      <tr>
+        <td>${esc(u.display_name)}<div class="muted">${esc(u.email || u.wallet_address || u.id.slice(0, 8))}</div></td>
+        <td><select onchange="patchUser('${u.id}', 'role', this.value)">
+          ${['admin','user','guest'].map(r => `<option ${r === u.role ? 'selected' : ''}>${r}</option>`).join('')}
+        </select></td>
+        <td><input style="width:110px" type="number" value="${u.daily_limit}" onchange="patchUser('${u.id}', 'daily_limit', Number(this.value))"></td>
+        <td><span class="pill ${u.grants > 0 ? 'on' : ''}">${u.grants} 项</span>
+          <button class="ghost" onclick="openGrant('${u.id}')">管理</button></td>
+        <td><span class="pill ${u.disabled ? '' : 'on'}">${u.disabled ? '已禁用' : '正常'}</span></td>
+        <td><button class="ghost" onclick="patchUser('${u.id}', 'disabled', ${u.disabled ? 'false' : 'true'})">${u.disabled ? '启用' : '禁用'}</button></td>
+      </tr>`).join('') || '<tr><td colspan="6" class="muted">无用户</td></tr>';
+  } catch (e) { toast(e.message); }
+}
+async function patchUser(id, k, v) { try { await api('/admin/users/' + id, { method: 'PATCH', body: { [k]: v } }); toast('已更新'); loadUsers(); } catch (e) { toast(e.message); } }
+
+// ── 用户信息 ──
+const fmtTs = (sec) => sec ? new Date(sec * 1000).toLocaleString('zh-CN', { hour12: false }) : '—';
+function loginMethods(u) {
+  const m = [];
+  if (u.has_password) m.push('密码');
+  if (u.has_google) m.push('Google');
+  if (u.has_apple) m.push('Apple');
+  if (u.wallet_address) m.push('钱包');
+  return m.length ? m : ['访客'];
+}
+async function loadUserInfo() {
+  try {
+    const q = $('ui-q').value.trim();
+    const res = await api('/admin/users-info' + (q ? '?q=' + encodeURIComponent(q) : ''));
+    $('ui-total').textContent = `共 ${res.total} 个用户`;
+    document.querySelector('#t-userinfo tbody').innerHTML = res.users.map(u => `
+      <tr>
+        <td>${esc(u.display_name || '—')}<div class="muted">${esc(u.email || u.wallet_address || u.id.slice(0, 8))}</div></td>
+        <td>${loginMethods(u).map(m => `<span class="pill">${m}</span>`).join(' ')}</td>
+        <td><span class="pill ${u.role === 'admin' ? 'on' : ''}">${esc(u.role)}</span></td>
+        <td class="muted">${fmtTs(u.created_at)}</td>
+        <td>${(u.total_tokens || 0).toLocaleString()}<div class="muted">${u.total_requests || 0} 次请求</div></td>
+        <td class="muted">${u.last_day || '—'}</td>
+        <td><span class="pill ${u.disabled ? '' : 'on'}">${u.disabled ? '已禁用' : '正常'}</span></td>
+      </tr>`).join('') || '<tr><td colspan="7" class="muted">无用户</td></tr>';
+  } catch (e) { toast(e.message); }
+}
+
+// ── 授权弹窗 ──
+let grantUid = '';
+async function openGrant(uid) {
+  grantUid = uid;
+  const u = USERS.find(x => x.id === uid);
+  $('dlg-user').textContent = `${u?.display_name ?? ''}（${u?.email ?? u?.wallet_address ?? uid}）`;
+  $('dlg-provider').innerHTML = PROVIDERS.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  $('dlg-list').innerHTML = '';
+  dlg.showModal();
+  const { grants } = await api('/admin/users/' + uid + '/grants').catch(() => ({ grants: [] }));
+  $('dlg-list').innerHTML = grants.length ? grants.map(g => `
+    <div class="row" style="justify-content:space-between">
+      <span>${esc(g.provider_name)}${g.daily_limit ? ` <span class="muted">限额 ${g.daily_limit}</span>` : ''}</span>
+      <button class="danger" onclick="revoke('${uid}', '${g.provider_id}')">撤销</button>
+    </div>`).join('') : '<p class="muted">暂无授权</p>';
+}
+async function grant() {
+  const limit = $('dlg-limit').value ? Number($('dlg-limit').value) : null;
+  try { await api('/admin/users/' + grantUid + '/grants', { method: 'POST', body: { provider_id: $('dlg-provider').value, daily_limit: limit } }); toast('已授权'); openGrant(grantUid); loadUsers(); }
+  catch (e) { toast(e.message); }
+}
+async function revoke(uid, pid) { try { await api(`/admin/users/${uid}/grants/${pid}`, { method: 'DELETE' }); toast('已撤销'); openGrant(uid); loadUsers(); } catch (e) { toast(e.message); } }
+
+// ── 用量 ──
+async function loadUsage() {
+  try {
+    const day = $('u-day').value;
+    const rows = (await api('/admin/usage' + (day ? '?day=' + day : ''))).usage;
+    document.querySelector('#t-usage tbody').innerHTML = rows.map(r => `
+      <tr><td>${esc(r.display_name || r.email || r.user_id.slice(0, 8))}</td>
+      <td>${esc(r.provider_name)}</td><td>${r.tokens.toLocaleString()}</td><td>${r.requests}</td></tr>`).join('')
+      || '<tr><td colspan="4" class="muted">当日无记录</td></tr>';
+  } catch (e) { toast(e.message); }
+}
+
+// 自动进入
+if (TOKEN) { fetch(API + '/v1/me', { headers: h() }).then(r => { if (r.ok) boot(); else logout(); }).catch(() => {}); }
+</script>
+</body>
+</html>

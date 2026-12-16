@@ -663,7 +663,7 @@ content: [
 
 scripts: [
   {n:"构建 / 运行",k:"dir",d:"justfile 常用命令：just web / server / desktop / desktop-mac / desktop-windows / release-mac / release-windows / db-clear / push。scripts/web.sh 用 nginx 8080 反代 /v1 同源避 CORS。",c:[
-    {n:"scripts/web.sh · server.sh · desktop.sh/.ps1",k:"file",d:"分别启动 Web（nginx + dx）、API 服务、桌面热重载。"},
+    {n:"scripts/web.sh · desktop.sh/.ps1",k:"file",d:"分别启动 Web（nginx + dx）、桌面热重载。"},
     {n:"scripts/pull.sh/.ps1 · push.sh/.ps1 · version.sh/.ps1",k:"file",d:"同时操作 pusa 与私有 pusa-core 仓库的版本与同步。"},
   ]},
   {n:"核心打包 / 嵌入",k:"dir",d:"pusa-core-pack.ps1 打包闭源核心；ensure-pusa-core 在源码更新时自动重打包；embed-pusa-core-macos/windows 把 dylib/DLL 拷入 bundle。",c:[

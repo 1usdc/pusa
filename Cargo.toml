@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["protocol", "shared", "ui", "web", "desktop", "server"]
+members = ["protocol", "shared", "ui", "web", "desktop", "server", "ain"]
 
 [profile.release]
 opt-level = 3

@@ -223,7 +223,7 @@ UI (chat facade)
 | 命令 | 作用 |
 |------|------|
 | `just web` | 启动 Web（`scripts/web.sh`） |
-| `just server` | 启动 API（`scripts/server.sh`） |
+| `just server` | 启动 API（`cargo run -p server`） |
 | `just desktop` | 桌面热重载（`scripts/desktop.sh`） |
 | `just desktop-mac` | 本机 macOS 打包 → Velopack 包（`scripts/desktop-mac.sh`） |
 | `just desktop-windows` | 本机 Windows 打包 → Velopack 包（默认不签名；`SIGN=1` → Azure Trusted Signing；`VELOPACK=0` 回退 NSIS） |
