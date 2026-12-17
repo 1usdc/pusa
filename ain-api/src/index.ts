@@ -12,6 +12,7 @@ import { cors } from "hono/cors";
 import { authRoutes } from "./auth";
 import { adminRoutes } from "./admin";
 import { proxyRoutes } from "./proxy";
+import { referralRoutes } from "./referral";
 import { requireAuth, type Bindings, type EnvWithUser } from "./common";
 
 const app = new Hono<{ Bindings: Bindings } & EnvWithUser>();
@@ -32,6 +33,10 @@ proxyRoutes(app);
 // /admin 路由需要登录 + 管理员身份
 app.use("/admin/*", requireAuth);
 adminRoutes(app);
+
+// 邀请返利：/invite/* 需登录；/admin/referrals*、/admin/recharges 在 referral.ts 内用 requireAdmin 守卫
+app.use("/invite/*", requireAuth);
+referralRoutes(app);
 
 app.notFound((c) => c.json({ error: { message: "Not Found", type: "ain_error" } }, 404));
 app.onError((err, c) => {

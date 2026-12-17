@@ -20,10 +20,13 @@ pub struct Prefs {
     pub token: String,
     #[serde(default)]
     pub model: String,
+    /// 私密对话的 4 位 PIN 码（仅本机保存，空表示尚未设置）。
+    #[serde(default)]
+    pub pin: String,
 }
 
 impl Prefs {
-    pub const DEFAULT_MODEL: &'static str = "gpt-4o-mini";
+    pub const DEFAULT_MODEL: &'static str = "claude-sonnet-5-5";
 
     pub fn model_or_default(&self) -> String {
         if self.model.trim().is_empty() {
@@ -41,8 +44,13 @@ pub async fn load() -> Prefs {
         "(function(){{try{{return localStorage.getItem({})||'';}}catch(e){{return '';}}}})()",
         serde_json::to_string(STORAGE_KEY).unwrap()
     );
-    let mut eval = document::eval(&js);
-    match tokio::time::timeout(std::time::Duration::from_millis(1500), eval.recv::<String>()).await {
+    let eval = document::eval(&js);
+    match tokio::time::timeout(
+        std::time::Duration::from_millis(1500),
+        eval.join::<String>(),
+    )
+    .await
+    {
         Ok(Ok(raw)) if !raw.trim().is_empty() => {
             serde_json::from_str::<Prefs>(&raw).unwrap_or_default()
         }
@@ -65,4 +73,89 @@ pub fn save(prefs: &Prefs) {
 pub fn clear_token(prefs: &mut Prefs) {
     prefs.token.clear();
     save(prefs);
+}
+
+const CONVERSATIONS_KEY: &str = "pusa_mobile_conversations";
+
+/// 历史消息只保存文本和附件名；图片 data URL 不写入 localStorage。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StoredMessage {
+    pub role: String,
+    pub text: String,
+    #[serde(default)]
+    pub attachments: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StoredConversation {
+    pub id: String,
+    pub title: String,
+    pub updated_at: i64,
+    pub messages: Vec<StoredMessage>,
+}
+
+/// 读取本机历史对话；损坏或不可用时不阻塞启动。
+pub async fn load_conversations() -> Vec<StoredConversation> {
+    let js = format!(
+        "(function(){{try{{return localStorage.getItem({})||'';}}catch(e){{return '';}}}})()",
+        serde_json::to_string(CONVERSATIONS_KEY).unwrap()
+    );
+    let eval = document::eval(&js);
+    match tokio::time::timeout(
+        std::time::Duration::from_millis(1500),
+        eval.join::<String>(),
+    )
+    .await
+    {
+        Ok(Ok(raw)) if !raw.trim().is_empty() => {
+            serde_json::from_str::<Vec<StoredConversation>>(&raw).unwrap_or_default()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// 最多保留最近 20 个对话。
+pub fn save_conversations(conversations: &[StoredConversation]) {
+    let raw = serde_json::to_string(&conversations.iter().take(20).collect::<Vec<_>>())
+        .unwrap_or_else(|_| "[]".to_string());
+    let js = format!(
+        "(function(){{try{{localStorage.setItem({}, {});}}catch(e){{}}}})()",
+        serde_json::to_string(CONVERSATIONS_KEY).unwrap(),
+        serde_json::to_string(&raw).unwrap()
+    );
+    let _ = document::eval(&js);
+}
+
+/// 私密对话独立存储：不出现在「最近对话」，只有 PIN 解锁后才读取。
+const PRIVATE_KEY: &str = "pusa_mobile_private";
+
+/// 读取上次的私密对话；没有或损坏时返回 None。
+pub async fn load_private() -> Option<StoredConversation> {
+    let js = format!(
+        "(function(){{try{{return localStorage.getItem({})||'';}}catch(e){{return '';}}}})()",
+        serde_json::to_string(PRIVATE_KEY).unwrap()
+    );
+    let eval = document::eval(&js);
+    match tokio::time::timeout(
+        std::time::Duration::from_millis(1500),
+        eval.join::<String>(),
+    )
+    .await
+    {
+        Ok(Ok(raw)) if !raw.trim().is_empty() => {
+            serde_json::from_str::<StoredConversation>(&raw).ok()
+        }
+        _ => None,
+    }
+}
+
+/// 保存私密对话（仅本机，供下次 PIN 解锁后继续）。
+pub fn save_private(conversation: &StoredConversation) {
+    let raw = serde_json::to_string(conversation).unwrap_or_else(|_| "{}".to_string());
+    let js = format!(
+        "(function(){{try{{localStorage.setItem({}, {});}}catch(e){{}}}})()",
+        serde_json::to_string(PRIVATE_KEY).unwrap(),
+        serde_json::to_string(&raw).unwrap()
+    );
+    let _ = document::eval(&js);
 }

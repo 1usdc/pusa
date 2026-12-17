@@ -56,3 +56,7 @@ skills/**/.strategy_state/
 
 # —— Node（Tailwind 工具链）——
 node_modules/
+
+# —— Wrangler 本地缓存（wrangler pages dev 生成）——
+.wrangler/
+**/.wrangler/

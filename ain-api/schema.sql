@@ -80,3 +80,58 @@ CREATE TABLE IF NOT EXISTS usage (
 );
 
 CREATE INDEX IF NOT EXISTS idx_usage_day ON usage (day);
+
+-- ─────────────────────────── 邀请返利 ───────────────────────────
+
+-- 邀请码（每个用户唯一，惰性生成）
+CREATE TABLE IF NOT EXISTS referral_codes (
+  user_id    TEXT PRIMARY KEY,
+  code       TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_referral_codes_code ON referral_codes (code);
+
+-- 邀请关系（被邀请人只能绑定一次，rate 为绑定时的比例快照）
+CREATE TABLE IF NOT EXISTS referrals (
+  id         TEXT PRIMARY KEY,
+  inviter_id TEXT NOT NULL,
+  invitee_id TEXT NOT NULL UNIQUE,
+  code       TEXT NOT NULL,
+  rate       REAL NOT NULL DEFAULT 0.2,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_referrals_inviter ON referrals (inviter_id);
+
+-- 充值订单（无支付渠道，由后台手动录入）
+CREATE TABLE IF NOT EXISTS recharges (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL,
+  currency     TEXT NOT NULL DEFAULT 'CNY',
+  note         TEXT,
+  created_at   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_recharges_user ON recharges (user_id);
+
+-- 返利明细（充值录入时立即生成，status: pending / settled）
+CREATE TABLE IF NOT EXISTS referral_rebates (
+  id          TEXT PRIMARY KEY,
+  referral_id TEXT NOT NULL,
+  recharge_id TEXT NOT NULL,
+  inviter_id  TEXT NOT NULL,
+  invitee_id  TEXT NOT NULL,
+  base_cents  INTEGER NOT NULL,
+  rate        REAL NOT NULL,
+  amount_cents INTEGER NOT NULL,
+  status      TEXT NOT NULL DEFAULT 'pending',
+  created_at  INTEGER NOT NULL,
+  settled_at  INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_rebates_inviter ON referral_rebates (inviter_id);
+
+-- 全局配置（键值对，如 referral_rate）
+CREATE TABLE IF NOT EXISTS settings (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);

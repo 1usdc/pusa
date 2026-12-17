@@ -108,9 +108,9 @@
       </div>
       <nav class="nav">
         <button class="active" data-tab="providers" onclick="tab(this)"><i>供</i><span>供应商</span></button>
-        <button data-tab="users" onclick="tab(this)"><i>权</i><span>用户权限</span></button>
         <button data-tab="userinfo" onclick="tab(this)"><i>户</i><span>用户信息</span></button>
         <button data-tab="usage" onclick="tab(this)"><i>量</i><span>用量</span></button>
+        <button data-tab="referrals" onclick="tab(this)"><i>佣</i><span>邀请返利</span></button>
       </nav>
       <div class="sidebar-foot">
         <div class="me-email" id="me-email"></div>
@@ -144,17 +144,6 @@
       </thead><tbody></tbody></table>
     </section>
 
-    <!-- 用户权限 -->
-    <section id="s-users">
-      <div class="card row">
-        <input id="u-q" placeholder="搜索邮箱 / 昵称" onkeydown="if(event.key==='Enter')loadUsers()">
-        <button class="ghost" onclick="loadUsers()">搜索</button>
-      </div>
-      <table id="t-users"><thead>
-        <tr><th>用户</th><th>角色</th><th>每日配额</th><th>授权</th><th>状态</th><th></th></tr>
-      </thead><tbody></tbody></table>
-    </section>
-
     <!-- 用户信息 -->
     <section id="s-userinfo">
       <div class="card row">
@@ -177,22 +166,48 @@
         <tr><th>用户</th><th>供应商</th><th>Token</th><th>请求数</th></tr>
       </thead><tbody></tbody></table>
     </section>
+
+    <!-- 邀请返利 -->
+    <section id="s-referrals">
+      <div class="card">
+        <h2>返利比例</h2>
+        <div class="row">
+          <input id="rf-rate" type="number" min="1" max="100" step="0.01" placeholder="20" style="max-width:140px">
+          <span class="muted">%</span>
+          <button onclick="saveRate()">保存比例</button>
+          <span class="muted">按被邀请人充值金额的百分比返给邀请人；已生成的返利明细保留绑定时的比例快照。</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>返利汇总</h2>
+        <div class="row" id="rf-summary"><span class="muted">加载中…</span></div>
+      </div>
+
+      <form class="card" onsubmit="event.preventDefault();addRecharge()">
+        <h2>录入充值</h2>
+        <div class="row">
+          <input id="rc-user" placeholder="用户邮箱（或用户 ID）" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore>
+          <input id="rc-amount" type="number" min="0.01" step="0.01" placeholder="金额（元）" style="max-width:160px">
+        </div>
+        <div class="row"><input id="rc-note" placeholder="备注（可选）"></div>
+        <div class="row">
+          <button type="submit">录入充值</button>
+          <span class="muted">无支付渠道，充值订单由后台手动录入；录入后立即为该用户的邀请人生成返利。</span>
+        </div>
+      </form>
+
+      <table id="t-referrals"><thead>
+        <tr><th>邀请人</th><th>被邀请人</th><th>邀请码</th><th>绑定时间</th><th>充值金额</th><th>返利金额</th></tr>
+      </thead><tbody></tbody></table>
+
+      <table id="t-recharges"><thead>
+        <tr><th>用户</th><th>金额</th><th>备注</th><th>时间</th><th>产生返利</th></tr>
+      </thead><tbody></tbody></table>
+    </section>
     </div><!-- /.content -->
   </div>
 </div>
-
-<!-- 授权弹窗 -->
-<dialog id="dlg">
-  <h2 style="font-size:15px;margin:0 0 4px">供应商授权</h2>
-  <p class="muted" id="dlg-user"></p>
-  <div class="row"><select id="dlg-provider"></select></div>
-  <div class="row"><input id="dlg-limit" type="number" placeholder="供应商级每日限额（留空用用户默认）"></div>
-  <div class="row">
-    <button onclick="grant()">授权</button>
-    <button class="ghost" onclick="dlg.close()">取消</button>
-  </div>
-  <div id="dlg-list" style="margin-top:14px"></div>
-</dialog>
 
 <!-- API Key 轮换弹窗 -->
 <dialog id="dlg-keys">
@@ -217,7 +232,7 @@ const API = location.hostname.endsWith('.pages.dev')
   ? 'https://ain-api.17ai.workers.dev'
   : location.origin;
 let TOKEN = localStorage.getItem('ain_admin_token') || '';
-let USERS = [], PROVIDERS = [];
+let PROVIDERS = [];
 
 // id 含连字符不会自动成为合法 JS 全局变量，统一用 $ 取元素
 const $ = (id) => document.getElementById(id);
@@ -256,7 +271,8 @@ function boot() {
     $('me-email').textContent = j.user.email || '';
     localStorage.setItem('ain_admin_email', j.user.email || '');
   }).catch(() => {});
-  loadProviders(); loadUsers(); loadUserInfo(); $('u-day').valueAsDate = new Date(); loadUsage();
+  loadProviders(); loadUserInfo(); $('u-day').valueAsDate = new Date(); loadUsage();
+  loadReferrals(); loadRecharges();
 }
 
 // ── 侧边栏折叠 ──
@@ -364,27 +380,6 @@ async function delKey(id) {
   try { await api(`/admin/providers/${keysPid}/keys/${id}`, { method: 'DELETE' }); toast('已删除'); await loadKeys(); loadProviders(); } catch (e) { toast(e.message); }
 }
 
-// ── 用户 ──
-async function loadUsers() {
-  try {
-    const q = document.getElementById('u-q').value.trim();
-    USERS = (await api('/admin/users' + (q ? '?q=' + encodeURIComponent(q) : ''))).users;
-    document.querySelector('#t-users tbody').innerHTML = USERS.map(u => `
-      <tr>
-        <td>${esc(u.display_name)}<div class="muted">${esc(u.email || u.wallet_address || u.id.slice(0, 8))}</div></td>
-        <td><select onchange="patchUser('${u.id}', 'role', this.value)">
-          ${['admin','user','guest'].map(r => `<option ${r === u.role ? 'selected' : ''}>${r}</option>`).join('')}
-        </select></td>
-        <td><input style="width:110px" type="number" value="${u.daily_limit}" onchange="patchUser('${u.id}', 'daily_limit', Number(this.value))"></td>
-        <td><span class="pill ${u.grants > 0 ? 'on' : ''}">${u.grants} 项</span>
-          <button class="ghost" onclick="openGrant('${u.id}')">管理</button></td>
-        <td><span class="pill ${u.disabled ? '' : 'on'}">${u.disabled ? '已禁用' : '正常'}</span></td>
-        <td><button class="ghost" onclick="patchUser('${u.id}', 'disabled', ${u.disabled ? 'false' : 'true'})">${u.disabled ? '启用' : '禁用'}</button></td>
-      </tr>`).join('') || '<tr><td colspan="6" class="muted">无用户</td></tr>';
-  } catch (e) { toast(e.message); }
-}
-async function patchUser(id, k, v) { try { await api('/admin/users/' + id, { method: 'PATCH', body: { [k]: v } }); toast('已更新'); loadUsers(); } catch (e) { toast(e.message); } }
-
 // ── 用户信息 ──
 const fmtTs = (sec) => sec ? new Date(sec * 1000).toLocaleString('zh-CN', { hour12: false }) : '—';
 function loginMethods(u) {
@@ -413,29 +408,6 @@ async function loadUserInfo() {
   } catch (e) { toast(e.message); }
 }
 
-// ── 授权弹窗 ──
-let grantUid = '';
-async function openGrant(uid) {
-  grantUid = uid;
-  const u = USERS.find(x => x.id === uid);
-  $('dlg-user').textContent = `${u?.display_name ?? ''}（${u?.email ?? u?.wallet_address ?? uid}）`;
-  $('dlg-provider').innerHTML = PROVIDERS.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
-  $('dlg-list').innerHTML = '';
-  dlg.showModal();
-  const { grants } = await api('/admin/users/' + uid + '/grants').catch(() => ({ grants: [] }));
-  $('dlg-list').innerHTML = grants.length ? grants.map(g => `
-    <div class="row" style="justify-content:space-between">
-      <span>${esc(g.provider_name)}${g.daily_limit ? ` <span class="muted">限额 ${g.daily_limit}</span>` : ''}</span>
-      <button class="danger" onclick="revoke('${uid}', '${g.provider_id}')">撤销</button>
-    </div>`).join('') : '<p class="muted">暂无授权</p>';
-}
-async function grant() {
-  const limit = $('dlg-limit').value ? Number($('dlg-limit').value) : null;
-  try { await api('/admin/users/' + grantUid + '/grants', { method: 'POST', body: { provider_id: $('dlg-provider').value, daily_limit: limit } }); toast('已授权'); openGrant(grantUid); loadUsers(); }
-  catch (e) { toast(e.message); }
-}
-async function revoke(uid, pid) { try { await api(`/admin/users/${uid}/grants/${pid}`, { method: 'DELETE' }); toast('已撤销'); openGrant(uid); loadUsers(); } catch (e) { toast(e.message); } }
-
 // ── 用量 ──
 async function loadUsage() {
   try {
@@ -445,6 +417,81 @@ async function loadUsage() {
       <tr><td>${esc(r.display_name || r.email || r.user_id.slice(0, 8))}</td>
       <td>${esc(r.provider_name)}</td><td>${r.tokens.toLocaleString()}</td><td>${r.requests}</td></tr>`).join('')
       || '<tr><td colspan="4" class="muted">当日无记录</td></tr>';
+  } catch (e) { toast(e.message); }
+}
+
+// ── 邀请返利 ──
+const yuan = (cents) => (Number(cents || 0) / 100).toFixed(2);
+async function loadReferrals() {
+  try {
+    const res = await api('/admin/referrals');
+    $('rf-rate').value = Number((res.rate * 100).toFixed(2));
+    const s = res.summary;
+    $('rf-summary').innerHTML = [
+      ['邀请人数', `${s.invites} 人`],
+      ['充值总额', `¥${yuan(s.recharge_total_cents)}`],
+      ['返利总额', `¥${yuan(s.rebate_total_cents)}`],
+      ['待结算', `¥${yuan(s.pending_cents)}`],
+      ['已结算', `¥${yuan(s.settled_cents)}`],
+    ].map(([k, v]) => `<div style="min-width:110px"><div class="muted">${k}</div><div style="font-size:18px;font-weight:600">${esc(v)}</div></div>`).join('');
+    document.querySelector('#t-referrals tbody').innerHTML = res.items.map(it => `
+      <tr>
+        <td>${esc(it.inviter)}</td>
+        <td>${esc(it.invitee)}</td>
+        <td class="muted">${esc(it.code)}</td>
+        <td class="muted">${fmtTs(it.bound_at)}</td>
+        <td>¥${yuan(it.recharge_cents)}</td>
+        <td>¥${yuan(it.rebate_cents)}
+          ${(it.pending_rebate_ids || []).length ? `<button class="ghost" data-ids="${esc(it.pending_rebate_ids.join(','))}" onclick="settleRebates(this)">标记已结算</button>` : ''}
+        </td>
+      </tr>`).join('') || '<tr><td colspan="6" class="muted">暂无邀请关系</td></tr>';
+  } catch (e) { toast(e.message); }
+}
+async function loadRecharges() {
+  try {
+    const { items } = await api('/admin/recharges');
+    document.querySelector('#t-recharges tbody').innerHTML = items.map(r => `
+      <tr>
+        <td>${esc(r.user || '—')}</td>
+        <td>¥${yuan(r.amount_cents)}</td>
+        <td class="muted">${esc(r.note || '—')}</td>
+        <td class="muted">${fmtTs(r.created_at)}</td>
+        <td>${r.rebate_cents ? '¥' + yuan(r.rebate_cents) : '<span class="muted">—</span>'}</td>
+      </tr>`).join('') || '<tr><td colspan="5" class="muted">暂无充值记录</td></tr>';
+  } catch (e) { toast(e.message); }
+}
+async function saveRate() {
+  const pct = Number($('rf-rate').value);
+  if (!(pct >= 1 && pct <= 100)) { toast('返利比例需为 1~100 的百分数'); return; }
+  try {
+    const res = await api('/admin/referrals/settings', { method: 'PATCH', body: { rate: Number((pct / 100).toFixed(4)) } });
+    toast(`已保存，当前返利比例 ${Number((res.rate * 100).toFixed(2))}%`);
+    loadReferrals();
+  } catch (e) { toast(e.message); }
+}
+async function addRecharge() {
+  const who = $('rc-user').value.trim();
+  const amountYuan = Number($('rc-amount').value);
+  const note = $('rc-note').value.trim();
+  if (!who) { toast('请填写用户邮箱或 ID'); return; }
+  const amount_cents = Math.round(amountYuan * 100);
+  if (!Number.isFinite(amount_cents) || amount_cents <= 0) { toast('请填写正确的充值金额（元）'); return; }
+  const body = { amount_cents, note };
+  if (who.includes('@')) body.email = who; else body.user_id = who;
+  try {
+    const res = await api('/admin/recharges', { method: 'POST', body });
+    $('rc-user').value = ''; $('rc-amount').value = ''; $('rc-note').value = '';
+    toast(res.rebate_cents ? `已录入，本次产生返利 ¥${yuan(res.rebate_cents)}` : '已录入（该用户无邀请关系，不产生返利）');
+    loadReferrals(); loadRecharges();
+  } catch (e) { toast(e.message); }
+}
+async function settleRebates(btn) {
+  const ids = (btn.dataset.ids || '').split(',').filter(Boolean);
+  if (!ids.length) return;
+  if (!confirm(`将 ${ids.length} 条返利明细标记为已结算？`)) return;
+  try {
+    for (const id of ids) await api('/admin/referrals/rebates/' + encodeURIComponent(id) + '/settle', { method: 'POST' });
+    toast('已标记结算'); loadReferrals();
   } catch (e) { toast(e.message); }
 }
 

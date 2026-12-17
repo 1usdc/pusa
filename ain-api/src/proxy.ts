@@ -28,6 +28,13 @@ interface KeyCandidate {
 const RETRYABLE_STATUS = new Set([401, 402, 403, 429]);
 /** 失败 Key 的冷却时长（秒），冷却期内优先跳过 */
 const KEY_COOLDOWN_SEC = 60;
+/** 默认兜底模型：上游分组缺失（NO_AVAILABLE_API_KEY_GROUP）时改用它 */
+const FALLBACK_MODEL = "claude-sonnet-5-5";
+/** 与网页端共用的真实行情接口 */
+const MARKET_URL = "https://ain-web.pages.dev/api/market";
+/** 命中价格/行情类提问时，注入实时行情快照作为系统上下文 */
+const MARKET_INTENT =
+  /(比特币|btc|以太坊|eth|行情|价格|报价|股价|涨跌|美元指数|英伟达|nvidia|nvda|qqq|纳斯达克|加密)/i;
 
 interface GrantRow {
   provider_id: string;
@@ -154,6 +161,52 @@ async function markKeyOk(db: D1Database, providerId: string, key: KeyCandidate) 
 // ─────────────────────────── Anthropic ↔ OpenAI 格式转换 ───────────────────────────
 
 interface ChatMessage { role: string; content: unknown }
+
+/** 取最后一条用户消息的纯文本（content 可能是字符串或多模态数组） */
+function lastUserText(messages: unknown): string {
+  if (!Array.isArray(messages)) return "";
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const m = messages[i] as ChatMessage;
+    if (!m || m.role !== "user") continue;
+    if (typeof m.content === "string") return m.content;
+    if (Array.isArray(m.content)) {
+      return m.content
+        .filter((p) => p && (p as { type?: string }).type === "text")
+        .map((p) => String((p as { text?: string }).text ?? ""))
+        .join(" ");
+    }
+  }
+  return "";
+}
+
+/** 拉取真实行情并拼成系统提示；失败时返回 null（不阻塞对话） */
+async function marketContext(): Promise<string | null> {
+  try {
+    const resp = await fetch(MARKET_URL, {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      updatedAt?: string;
+      source?: string;
+      delayed?: boolean;
+      assets?: { symbol: string; name: string; price: number; changePct: number }[];
+    };
+    const assets = data.assets ?? [];
+    if (!assets.length) return null;
+    const rows = assets
+      .map((a) => `${a.symbol}（${a.name}）：${a.price} USD，24 小时涨跌幅 ${Number(a.changePct).toFixed(2)}%`)
+      .join("\n");
+    return (
+      `以下是刚刚获取的真实行情快照（${data.delayed ? "延迟行情" : "实时行情"}，更新时间 ${data.updatedAt ?? "未知"}，来源 ${data.source ?? "公开行情源"}）：\n` +
+      `${rows}\n` +
+      "回答价格、行情类问题时请直接引用以上数据，并说明是延迟行情；不要编造未提供的历史数据或指标。"
+    );
+  } catch {
+    return null;
+  }
+}
 
 /** OpenAI 请求体 → Anthropic /messages 请求体（system 独立、max_tokens 必填） */
 function toAnthropicRequest(body: { model?: string; stream?: boolean; messages?: unknown; max_tokens?: number }) {
@@ -284,9 +337,32 @@ export const proxyRoutes = (app: App) => {
     const providers = await allowedProviders(c.env.DB, user.id);
     if (!providers.length) return jsonError(c, 403, "尚未开通任何 AI 供应商权限，请联系管理员");
 
-    // 选第一个支持该模型的供应商
-    const target = providers.find((p) => (JSON.parse(p.models) as string[]).includes(body.model!));
-    if (!target) return jsonError(c, 403, `模型 ${body.model} 不在已授权范围内`);
+    // 选支持该模型的供应商；旧客户端保存的模型已下线时回落到默认模型
+    let target = providers.find((p) => (JSON.parse(p.models) as string[]).includes(body.model!));
+    let model = body.model!;
+    if (!target) {
+      target = providers.find((p) => (JSON.parse(p.models) as string[]).includes(FALLBACK_MODEL));
+      if (!target) return jsonError(c, 403, `模型 ${body.model} 不在已授权范围内`);
+      model = FALLBACK_MODEL;
+    }
+
+    const modelSet = new Set(JSON.parse(target.models) as string[]);
+    if (!modelSet.has(model)) {
+      if (!modelSet.has(FALLBACK_MODEL)) return jsonError(c, 403, `模型 ${model} 不在已授权范围内`);
+      model = FALLBACK_MODEL;
+    }
+
+    // 价格/行情类提问：把真实行情作为系统上下文注入，保证回答引用真实价格
+    let outbound: { model?: string; stream?: boolean; messages?: unknown; max_tokens?: number } = body;
+    if (MARKET_INTENT.test(lastUserText(body.messages))) {
+      const ctx = await marketContext();
+      if (ctx) {
+        outbound = {
+          ...body,
+          messages: [{ role: "system", content: ctx }, ...(body.messages as ChatMessage[])],
+        };
+      }
+    }
 
     // 配额检查（供应商级限额优先，否则用户级）
     const limit = target.grantLimit ?? user.daily_limit;
@@ -297,11 +373,19 @@ export const proxyRoutes = (app: App) => {
     const isAnthropic = target.api_format === "anthropic";
     const baseUrl = target.base_url.replace(/\/+$/, "");
     const url = isAnthropic ? `${baseUrl}/messages` : `${baseUrl}/chat/completions`;
-    const reqBody = JSON.stringify(isAnthropic ? toAnthropicRequest(body) : body);
     const headersFor = (key: string): Record<string, string> =>
       isAnthropic
         ? { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" }
         : { "Content-Type": "application/json", Authorization: `Bearer ${key}` };
+    /** 用指定模型发起一次上游请求（模型兜底时需要重建请求体） */
+    const sendWith = (key: KeyCandidate, useModel: string) => {
+      const payload = { ...outbound, model: useModel };
+      return fetch(url, {
+        method: "POST",
+        headers: headersFor(key.api_key),
+        body: JSON.stringify(isAnthropic ? toAnthropicRequest(payload) : payload),
+      });
+    };
 
     const keys = await orderedKeys(c.env.DB, target);
     if (!keys.length) return jsonError(c, 503, `供应商「${target.name}」未配置 API Key`);
@@ -312,23 +396,35 @@ export const proxyRoutes = (app: App) => {
     let lastBody = "";
     for (const key of keys) {
       try {
-        const resp = await fetch(url, { method: "POST", headers: headersFor(key.api_key), body: reqBody });
+        let resp = await sendWith(key, model);
+        if (!resp.ok && resp.status === 503 && model !== FALLBACK_MODEL) {
+          const text = await resp.text();
+          // 上游分组缺失（模型不可用）时，改用默认模型重试一次
+          if (text.includes("NO_AVAILABLE_API_KEY_GROUP")) {
+            resp = await sendWith(key, FALLBACK_MODEL);
+            if (resp.ok) model = FALLBACK_MODEL;
+            else lastStatus = resp.status;
+            lastBody = resp.ok ? "" : await resp.text();
+          } else {
+            lastStatus = resp.status;
+            lastBody = text;
+          }
+        }
         if (resp.ok) {
           upstream = resp;
           usedKey = key.api_key.slice(0, 6) + "…";
           c.executionCtx.waitUntil(markKeyOk(c.env.DB, target.id, key));
           break;
         }
-        const text = await resp.text();
+        if (!lastBody) lastBody = await resp.text();
         lastStatus = resp.status;
-        lastBody = text;
         if (RETRYABLE_STATUS.has(resp.status)) {
           // Key 失效 / 限流 / 欠费：冷却该 Key 并换下一个
           await markKeyFailed(c.env.DB, target.id, key);
           continue;
         }
         // 与 Key 无关的上游错误：原样返回，不再换 Key
-        return c.newResponse(text, resp.status as 400, {
+        return c.newResponse(lastBody, resp.status as 400, {
           "Content-Type": resp.headers.get("content-type") ?? "application/json",
         });
       } catch {
@@ -347,7 +443,7 @@ export const proxyRoutes = (app: App) => {
     const contentType = upstream.headers.get("content-type") ?? "";
     if (body.stream && contentType.includes("text/event-stream")) {
       // 流式：Anthropic 先转 OpenAI SSE 格式；一份给客户端，一份统计 tokens
-      const sse = isAnthropic ? anthropicSseToOpenAI(upstream.body!, body.model!) : upstream.body!;
+      const sse = isAnthropic ? anthropicSseToOpenAI(upstream.body!, model) : upstream.body!;
       const [client, counter] = sse.tee();
       c.executionCtx.waitUntil(
         tallyStreamTokens(counter).then((t) =>
@@ -368,7 +464,7 @@ export const proxyRoutes = (app: App) => {
 
     // 非流式：Anthropic 响应先转 OpenAI 格式；统计 usage.total_tokens
     const json = isAnthropic
-      ? anthropicToOpenAI(await upstream.json<Record<string, unknown>>(), body.model!)
+      ? anthropicToOpenAI(await upstream.json<Record<string, unknown>>(), model)
       : await upstream.json<Record<string, unknown>>();
     const usage = (json.usage as { total_tokens?: number } | undefined)?.total_tokens ?? 0;
     c.executionCtx.waitUntil(recordUsage(c.env.DB, user.id, target.id, usage));
