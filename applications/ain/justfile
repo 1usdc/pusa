@@ -1,0 +1,18 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
+set windows-shell := ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"]
+
+[unix]
+ain platform="preview":
+    @if [ "{{platform}}" = "preview" ]; then \
+        cargo run -p ain --features preview-desktop; \
+    else \
+        bash scripts/ain.sh "{{platform}}"; \
+    fi
+
+[windows]
+ain platform="preview":
+    @if ("{{platform}}" -eq "preview") { \
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\ain-preview.ps1 \
+    } else { \
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\ain.ps1 "{{platform}}" \
+    }

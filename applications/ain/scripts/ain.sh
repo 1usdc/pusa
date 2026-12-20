@@ -2,7 +2,8 @@
 # 移动端打包：Android 本机可打；iOS 需要 macOS + Xcode。
 #
 # 用法：
-#   just ain                                  # 自动：macOS 打 Android+iOS，其它平台只打 Android
+#   just ain                                  # 本机预览
+#   just ain auto                             # macOS 打 Android+iOS，其它平台只打 Android
 #   just ain android                          # 只打 Android
 #   just ain ios                              # 只打 iOS（必须 macOS）
 #
@@ -55,7 +56,7 @@ build_one() {
   local p="$1"
   warn_prereq "$p"
   echo "==> 打包 $p"
-  ( cd ain && dx bundle --platform "$p" --release )
+  ( cd ain-app && dx bundle --platform "$p" --release )
 }
 
 case "$platform" in
@@ -82,7 +83,7 @@ found=0
 while IFS= read -r f; do
   found=1
   ls -lh "$f"
-done < <(find target/dx ain/target/dx -type f \( -name '*.apk' -o -name '*.aab' -o -name '*.ipa' \) 2>/dev/null | sort)
+done < <(find target/dx ain-app/target/dx -type f \( -name '*.apk' -o -name '*.aab' -o -name '*.ipa' \) 2>/dev/null | sort)
 if [[ "$found" == "0" ]]; then
   echo "（未在 target/dx 下找到 apk/ipa；dx 若已成功，请查看上面日志里的 bundle 路径）"
 fi

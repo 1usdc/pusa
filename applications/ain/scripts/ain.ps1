@@ -42,7 +42,7 @@ if (-not (Get-Command java -ErrorAction SilentlyContinue)) {
 }
 
 Write-Host "==> 打包 android"
-Push-Location (Join-Path $root 'ain')
+Push-Location (Join-Path $root 'ain-app')
 try {
     dx bundle --platform android --release
     if ($LASTEXITCODE -ne 0) { throw "dx bundle 失败（exit $LASTEXITCODE）" }
@@ -54,7 +54,7 @@ finally {
 Write-Host ""
 Write-Host "==> 产物："
 $found = @()
-foreach ($base in @((Join-Path $root 'target\dx'), (Join-Path $root 'ain\target\dx'))) {
+foreach ($base in @((Join-Path $root 'target\dx'), (Join-Path $root 'ain-app\target\dx'))) {
     if (Test-Path $base) {
         $found += Get-ChildItem -Recurse -File $base -Include *.apk, *.aab -ErrorAction SilentlyContinue
     }

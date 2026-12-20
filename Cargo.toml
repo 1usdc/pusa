@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["protocol", "shared", "ui", "web", "desktop", "server", "ain"]
+members = ["protocol", "shared", "ui", "web", "desktop", "server"]
+exclude = ["applications/ain"]
 
 [profile.release]
 opt-level = 3
