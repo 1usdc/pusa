@@ -30,7 +30,6 @@ desktop/bundle-resources/
 # —— 应用市场本地下载 / 内部插件（只保留 README）——
 /applications/*
 !/applications/README.md
-!/applications/ain/
 /extensions/*
 !/extensions/README.md
 
